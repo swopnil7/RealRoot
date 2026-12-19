@@ -1,0 +1,6 @@
+# Add project specific R8 rules here.
+
+-keep class com.swopnil7.realroot.shizuku.UserService { *; }
+-keep class com.swopnil7.realroot.IUserService** { *; }
+-keep interface com.swopnil7.realroot.IUserService** { *; }
+-keep class rikka.shizuku.** { *; }

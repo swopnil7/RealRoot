@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <rect x="0" y="0" width="108" height="108" fill="#101014"/>
+  <g transform="translate(54 55.6) scale(0.83) translate(-54 -55.6)">
+    <text x="20.3" y="65" font-family="Google Sans, sans-serif" font-size="25" font-weight="700" fill="#F5F5F5">R</text>
+    <circle cx="44.5" cy="55.6" r="9.3" fill="none" stroke="#F5F5F5" stroke-width="3.9"/>
+    <path d="M43.6 56.4 L44.5 49.2 L45.4 56.4 Z" fill="#FFB020"/>
+    <path d="M43.9 54.7 L49.5 55.6 L43.9 56.5 Z" fill="#FFB020"/>
+    <circle cx="44.5" cy="55.6" r="1.1" fill="#FFB020"/>
+    <text x="57.5" y="65" font-family="Google Sans, sans-serif" font-size="25" font-weight="700" fill="#F5F5F5">OT</text>
+    <path d="M34 49 L28 60 L31 60 L29.5 70 L37 58 L33 58 Z" fill="#FFB020"/>
+  </g>
+</svg>
