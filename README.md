@@ -12,7 +12,7 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 
 | Device | Kernel |
 |---|---|
-| Realme GT6T | `6.1.141-android14-11-o-gf61012bbfa24`<br>`6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-g81a959b30460` |
+| Realme GT6T | `6.1.141-android14-11-o-gf61012bbfa24`<br>`6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-g81a959b30460`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
 | Realme GT6 (RMX3851) | `6.1.157-android14-11-o-gb97151f644be`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
 | Realme P3 (RMX5070) | `6.1.157-android14-11-o-g8efbdb60faf9` |
 | Realme P3 Pro (RMX5032) | `6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-ga6a5f9ef684f` |
