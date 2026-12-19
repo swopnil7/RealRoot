@@ -1,0 +1,197 @@
+package com.swopnil7.realroot.shizuku
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Deploys the exploit binary for the running kernel.
+ *
+ * A single asset is shipped:
+ *   realroot -> multi-profile binary covering
+ *              GT6T build 1200, Linux 6.1.141-android14-11-o-gf61012bbfa24
+ *              GT6T build 1310, Linux 6.1.157-android14-11-o-g00d81d97d759
+ *              GT6T build 1320, Linux 6.1.157-android14-11-o-g81a959b30460
+ *              GT6 build 1310 (RMX3851), Linux 6.1.157-android14-11-o-gb97151f644be
+ *              GT6 Android 17 build 17.0.1.200 (RMX3851), Linux 6.1.157-android14-11-o-gfa18a61ca1b1 (derived, survey cross-checked)
+ *              P3 Pro build 1310 (RMX5032), Linux 6.1.157-android14-11-o-ga6a5f9ef684f
+ *              P4 build 1300 (RMX5110, Android 16), Linux 6.1.157-android14-11-o-g27a80b5f4580
+ *              P3 build 1310 (RMX5070), Linux 6.1.157-android14-11-o-g8efbdb60faf9
+ *              P3 Ultra build 1310 (Android 16), Linux 6.1.157-android14-11-o-gb2e0d6cd47c6
+ *
+ * The kernel release is read with `uname -r` through the Shizuku user
+ * service. The binary itself also auto-selects its profile from `uname -r`,
+ * so the app only needs to know which label to display.
+ */
+object BinaryDeployer {
+    private const val TAG = "BinaryDeployer"
+
+    const val ASSET_FPS_NAME = "realroot"
+    const val DEST_FPS_PATH = "/data/local/tmp/realroot"
+
+    private const val KERNEL_1200_TAG = "6.1.141-android14-11-o-gf61012bbfa24"
+    private const val KERNEL_1310_TAG = "6.1.157-android14-11-o-g00d81d97d759"
+    private const val KERNEL_1320_TAG = "6.1.157-android14-11-o-g81a959b30460"
+    private const val KERNEL_GT6_1310_TAG = "6.1.157-android14-11-o-gb97151f644be"
+    private const val KERNEL_GT6_1701_TAG = "6.1.157-android14-11-o-gfa18a61ca1b1"
+    private const val KERNEL_P3PRO_1310_TAG = "6.1.157-android14-11-o-ga6a5f9ef684f"
+    private const val KERNEL_P4_1300_TAG = "6.1.157-android14-11-o-g27a80b5f4580"
+    private const val KERNEL_P3_1310_TAG = "6.1.157-android14-11-o-g8efbdb60faf9"
+    private const val KERNEL_P3ULTRA_TAG = "6.1.157-android14-11-o-gb2e0d6cd47c6"
+
+    data class KernelSelection(
+        val kernelRelease: String,
+        val assetName: String,
+        val destPath: String,
+        val profileLabel: String,
+    )
+
+    sealed class DeploymentResult {
+        object Success : DeploymentResult()
+        data class Error(val message: String, val cause: Throwable? = null) : DeploymentResult()
+    }
+
+    sealed class PrepareResult {
+        data class Success(val selection: KernelSelection) : PrepareResult()
+        data class Error(val message: String, val cause: Throwable? = null) : PrepareResult()
+    }
+
+    /** Last selection made by [selectBinaryForDevice], for UI display. */
+    @Volatile
+    var lastSelection: KernelSelection? = null
+        private set
+
+    private suspend fun ensureBackend(context: Context): PrivBackend? = Priv.pick(context)
+
+    /** `ro.product.device` of the running phone, or null if unreadable. */
+    private fun deviceModel(): String? = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("/system/bin/getprop", "ro.product.device"))
+        p.inputStream.bufferedReader().use { it.readText().trim() }.ifBlank { null }
+    }.getOrNull()
+
+    private fun parseCommandOutput(result: String): String {
+        val body = if (result.contains("EXIT_CODE:")) {
+            result.substringBeforeLast("EXIT_CODE:")
+        } else {
+            result
+        }
+        return body.trim()
+    }
+
+    /**
+     * Reads `uname -r` through Shizuku and picks the matching asset.
+     * Returns null when Shizuku is unavailable or the command fails.
+     */
+    suspend fun selectBinaryForDevice(context: Context): KernelSelection? = withContext(Dispatchers.IO) {
+        if (ensureBackend(context) == null) return@withContext null
+        val release = try {
+            parseCommandOutput(Priv.exec(context, "uname -r"))
+        } catch (e: Exception) {
+            Log.e(TAG, "uname -r failed", e)
+            return@withContext null
+        }
+        if (release.isBlank() || release.startsWith("ERROR:")) {
+            Log.e(TAG, "uname -r returned: $release")
+            return@withContext null
+        }
+
+        // The .1300 build (KERNEL_1310_TAG) ships on GT6T, GT6 and P3 Pro
+        // alike; only the label differs, the addresses are the same.
+        val isP3Pro = deviceModel()?.startsWith("RE6079") == true
+        val profileLabel = when {
+            release.contains(KERNEL_GT6_1310_TAG) -> "gt6-1310"
+            release.contains(KERNEL_GT6_1701_TAG) -> "gt6-1701"
+            release.contains(KERNEL_P3PRO_1310_TAG) -> "p3pro-1310"
+            release.contains(KERNEL_P4_1300_TAG) -> "p4-1300"
+            release.contains(KERNEL_P3_1310_TAG) -> "p3-1310"
+            release.contains(KERNEL_P3ULTRA_TAG) -> "p3ultra-1310"
+            release.contains(KERNEL_1310_TAG) && isP3Pro -> "p3pro-1300"
+            release.contains(KERNEL_1320_TAG) -> "gt6t-1320"
+            release.contains(KERNEL_1310_TAG) -> "gt6t-1310"
+            release.contains(KERNEL_1200_TAG) -> "gt6t-1200"
+            else -> {
+                // The binary is multi-profile and prints a clear
+                // "unsupported kernel" message instead of silently doing
+                // the wrong thing.
+                Log.w(TAG, "Unknown kernel '$release'; multi-profile binary will reject it safely")
+                "unknown (realroot multi-profile)"
+            }
+        }
+        val selection = KernelSelection(
+            kernelRelease = release,
+            assetName = ASSET_FPS_NAME,
+            destPath = DEST_FPS_PATH,
+            profileLabel = profileLabel,
+        )
+        lastSelection = selection
+        Log.i(TAG, "kernel=$release -> ${selection.assetName} (${selection.profileLabel})")
+        selection
+    }
+
+    /**
+     * Selects and deploys the matching binary, chmod 755.
+     */
+    suspend fun prepareBinary(context: Context): PrepareResult = withContext(Dispatchers.IO) {
+        if (ensureBackend(context) == null) {
+            return@withContext PrepareResult.Error(
+                "No privileged backend available (start the Shizuku server and grant RealRoot permission)."
+            )
+        }
+
+        val selection = selectBinaryForDevice(context)
+            ?: return@withContext PrepareResult.Error(
+                "Could not read kernel version via the privileged backend."
+            )
+
+        try {
+            val bytes = context.assets.open(selection.assetName).use { it.readBytes() }
+            Log.d(TAG, "Read asset ${selection.assetName} (${bytes.size} bytes)")
+
+            val success = Priv.writeFile(context, bytes, selection.destPath)
+            if (!success) {
+                return@withContext PrepareResult.Error(
+                    "Failed to write ${selection.assetName} to ${selection.destPath} via the privileged backend."
+                )
+            }
+
+            Log.i(TAG, "Deployed ${selection.assetName} -> ${selection.destPath}")
+            PrepareResult.Success(selection)
+        } catch (e: Exception) {
+            Log.e(TAG, "Deployment of ${selection.assetName} failed", e)
+            PrepareResult.Error("Exception deploying ${selection.assetName}: ${e.message}", e)
+        }
+    }
+
+    /** Backwards-compatible helper used by the Prepare flow. */
+    suspend fun deployFpsBinary(context: Context): DeploymentResult =
+        when (val result = prepareBinary(context)) {
+            is PrepareResult.Success -> DeploymentResult.Success
+            is PrepareResult.Error -> DeploymentResult.Error(result.message, result.cause)
+        }
+
+    /** Checks whether [path] exists and is executable via Shizuku shell. */
+    suspend fun isBinaryDeployed(context: Context, path: String): Boolean = withContext(Dispatchers.IO) {
+        if (ensureBackend(context) == null) return@withContext false
+        try {
+            val result = Priv.exec(context, "test -x $path")
+            val exitCode = if (result.contains("EXIT_CODE:")) {
+                result.substringAfterLast("EXIT_CODE:").trim().toIntOrNull() ?: -1
+            } else -1
+            exitCode == 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking $path", e)
+            false
+        }
+    }
+
+    /** Checks whether the binary selected for this kernel is deployed. */
+    suspend fun isSelectedBinaryDeployed(context: Context): Boolean {
+        val selection = selectBinaryForDevice(context) ?: return false
+        return isBinaryDeployed(context, selection.destPath)
+    }
+
+    /** Legacy name kept for callers that only care about the 1200 binary. */
+    suspend fun isFpsBinaryDeployed(context: Context): Boolean = isBinaryDeployed(context, DEST_FPS_PATH)
+}
