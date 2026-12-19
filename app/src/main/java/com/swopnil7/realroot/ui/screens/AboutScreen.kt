@@ -1,0 +1,878 @@
+package com.swopnil7.realroot.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.swopnil7.realroot.ui.UpdateCheckState
+import com.swopnil7.realroot.ui.components.KeyValueRow
+import com.swopnil7.realroot.ui.components.SectionHeader
+import com.swopnil7.realroot.ui.theme.ThemeMode
+
+// Concentric grouped-list shapes, matching Home: outer corners 20dp,
+// inner corners 4dp, rows stacked 4dp apart so the group reads as one
+// card. No borders: tonal surfaces only.
+private val GroupTopShape = RoundedCornerShape(
+    topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp
+)
+private val GroupBottomShape = RoundedCornerShape(
+    topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp
+)
+private val GroupMiddleShape = RoundedCornerShape(4.dp)
+private val ButtonShape = RoundedCornerShape(18.dp)
+private val CardColor @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+
+private fun groupedShape(index: Int, count: Int): Shape = when {
+    count == 1 -> RoundedCornerShape(20.dp)
+    index == 0 -> GroupTopShape
+    index == count - 1 -> GroupBottomShape
+    else -> GroupMiddleShape
+}
+
+private const val REPO_URL = "https://github.com/swopnil7/RealRoot"
+private const val RELEASES_URL = "https://github.com/swopnil7/RealRoot/releases"
+private const val LATEST_RELEASE_URL = "https://github.com/swopnil7/RealRoot/releases/latest"
+
+private enum class AboutPage { MAIN, UPDATES, APPEARANCE, USAGE, DEVICES, DIAGNOSTICS }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutScreen(
+    isShizukuReady: Boolean,
+    isExecuting: Boolean,
+    onRunCommand: (String) -> Unit,
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
+    refreshRateHz: Float,
+    updateState: UpdateCheckState,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onRefreshRateChange: (Float) -> Unit,
+    onCheckUpdates: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val versionName = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull() ?: "1.1"
+
+    var page by remember { mutableStateOf(AboutPage.MAIN) }
+
+    BackHandler(enabled = page != AboutPage.MAIN) { page = AboutPage.MAIN }
+    LaunchedEffect(page) {
+        if (page == AboutPage.UPDATES) onCheckUpdates()
+    }
+
+    fun openUrl(url: String) {
+        runCatching { uriHandler.openUri(url) }
+    }
+
+    when (page) {
+        AboutPage.MAIN -> AboutMainPage(
+            versionName = versionName,
+            updateState = updateState,
+            themeMode = themeMode,
+            dynamicColor = dynamicColor,
+            refreshRateHz = refreshRateHz,
+            onNavigate = { page = it },
+            onOpenRepo = { openUrl(REPO_URL) },
+            onOpenReleases = { openUrl(RELEASES_URL) }
+        )
+        AboutPage.UPDATES -> UpdatesPage(
+            versionName = versionName,
+            updateState = updateState,
+            onBack = { page = AboutPage.MAIN },
+            onCheckUpdates = onCheckUpdates,
+            onOpenUrl = { openUrl(it) }
+        )
+        AboutPage.APPEARANCE -> AppearancePage(
+            themeMode = themeMode,
+            dynamicColor = dynamicColor,
+            refreshRateHz = refreshRateHz,
+            onBack = { page = AboutPage.MAIN },
+            onThemeModeChange = onThemeModeChange,
+            onDynamicColorChange = onDynamicColorChange,
+            onRefreshRateChange = onRefreshRateChange
+        )
+        AboutPage.USAGE -> UsagePage(onBack = { page = AboutPage.MAIN })
+        AboutPage.DEVICES -> DevicesPage(onBack = { page = AboutPage.MAIN })
+        AboutPage.DIAGNOSTICS -> DiagnosticsPage(
+            isShizukuReady = isShizukuReady,
+            isExecuting = isExecuting,
+            onRunCommand = onRunCommand,
+            onBack = { page = AboutPage.MAIN }
+        )
+    }
+}
+
+@Composable
+private fun SubpageScaffold(
+    title: String,
+    onBack: () -> Unit,
+    content: LazyListScope.() -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back"
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutMainPage(
+    versionName: String,
+    updateState: UpdateCheckState,
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
+    refreshRateHz: Float,
+    onNavigate: (AboutPage) -> Unit,
+    onOpenRepo: () -> Unit,
+    onOpenReleases: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = CardColor
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AboutIconBadge(
+                        icon = Icons.Rounded.Terminal,
+                        container = MaterialTheme.colorScheme.primaryContainer,
+                        content = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "RealRoot v$versionName",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Root controller for supported Realme devices",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "App")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupTopShape,
+                        color = CardColor,
+                        onClick = { onNavigate(AboutPage.UPDATES) }
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            headline = "App updates",
+                            supporting = updateSupportingText(updateState),
+                            external = false
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupMiddleShape,
+                        color = CardColor,
+                        onClick = onOpenRepo
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.Code,
+                            headline = "Source code",
+                            supporting = "github.com/swopnil7/RealRoot",
+                            external = true
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupBottomShape,
+                        color = CardColor,
+                        onClick = onOpenReleases
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.NewReleases,
+                            headline = "Releases",
+                            supporting = "Download page on GitHub",
+                            external = true
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "Appearance")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CardColor,
+                        onClick = { onNavigate(AboutPage.APPEARANCE) }
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.Palette,
+                            headline = "Appearance",
+                            supporting = appearanceSummary(themeMode, dynamicColor, refreshRateHz),
+                            external = false
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "Guides & info")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupTopShape,
+                        color = CardColor,
+                        onClick = { onNavigate(AboutPage.USAGE) }
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.MenuBook,
+                            headline = "Usage & safety",
+                            supporting = "Setup steps and safety notes",
+                            external = false
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupMiddleShape,
+                        color = CardColor,
+                        onClick = { onNavigate(AboutPage.DEVICES) }
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.Devices,
+                            headline = "Supported devices",
+                            supporting = "Kernels with a profile in this build",
+                            external = false
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupBottomShape,
+                        color = CardColor,
+                        onClick = { onNavigate(AboutPage.DIAGNOSTICS) }
+                    ) {
+                        NavRow(
+                            icon = Icons.Rounded.TrackChanges,
+                            headline = "Binary diagnostics",
+                            supporting = "Run fps target / probe / leak",
+                            external = false
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                text = "Derived from upstream TimerRoot by boXken: original exploit by YuKongA et al. Fork by swopnil7.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavRow(
+    icon: ImageVector,
+    headline: String,
+    supporting: String,
+    external: Boolean
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AboutIconBadge(
+            icon = icon,
+            container = MaterialTheme.colorScheme.secondaryContainer,
+            content = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = if (external) Icons.AutoMirrored.Rounded.OpenInNew
+            else Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun UpdatesPage(
+    versionName: String,
+    updateState: UpdateCheckState,
+    onBack: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val (latestText, statusText) = when (updateState) {
+        is UpdateCheckState.Idle ->
+            "Not checked" to "Checks GitHub for the latest RealRoot release."
+        is UpdateCheckState.Checking ->
+            "Checking…" to "Checking GitHub…"
+        is UpdateCheckState.UpToDate ->
+            "v${updateState.latest}" to "You're on the latest release."
+        is UpdateCheckState.Available ->
+            "v${updateState.latest}" to "A newer version is available: tap View release to open it."
+        is UpdateCheckState.Failed ->
+            "Unknown" to "Couldn't check for updates: ${updateState.message}"
+    }
+    SubpageScaffold(title = "App updates", onBack = onBack) {
+        item {
+            Column {
+                SectionHeader(title = "Version")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupTopShape,
+                        color = CardColor
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            KeyValueRow(label = "Installed", value = "v$versionName", monospaceValue = true)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupMiddleShape,
+                        color = CardColor
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            KeyValueRow(label = "Latest", value = latestText, monospaceValue = true)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupBottomShape,
+                        color = CardColor
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(
+                    onClick = onCheckUpdates,
+                    enabled = updateState !is UpdateCheckState.Checking,
+                    shape = ButtonShape,
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Text(if (updateState is UpdateCheckState.Checking) "Checking…" else "Check again")
+                }
+                if (updateState is UpdateCheckState.Available) {
+                    Button(
+                        onClick = { onOpenUrl(updateState.url) },
+                        shape = ButtonShape,
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) { Text("View release") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearancePage(
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
+    refreshRateHz: Float,
+    onBack: () -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onRefreshRateChange: (Float) -> Unit
+) {
+    val themeOptions = listOf(
+        Triple(ThemeMode.SYSTEM, "System", "Follows the system dark/light setting"),
+        Triple(ThemeMode.LIGHT, "Light", "Always use the light theme"),
+        Triple(ThemeMode.DARK, "Dark", "Always use the dark theme")
+    )
+    val refreshOptions = listOf(
+        0f to ("Auto" to "System default"),
+        60f to ("60 Hz" to "Lock while RealRoot is open"),
+        90f to ("90 Hz" to "Lock while RealRoot is open"),
+        120f to ("120 Hz" to "Lock while RealRoot is open")
+    )
+    SubpageScaffold(title = "Appearance", onBack = onBack) {
+        item {
+            Column {
+                SectionHeader(title = "Theme")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    themeOptions.forEachIndexed { index, (mode, label, desc) ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = groupedShape(index, themeOptions.size),
+                            color = CardColor,
+                            onClick = { onThemeModeChange(mode) }
+                        ) {
+                            SelectableRowContent(
+                                headline = label,
+                                supporting = desc,
+                                selected = themeMode == mode
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "Color")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardColor
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AboutIconBadge(
+                            icon = Icons.Rounded.Palette,
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Dynamic color",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Use wallpaper-based Material You colors",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "Refresh rate")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    refreshOptions.forEachIndexed { index, (hz, labelAndDesc) ->
+                        val (label, desc) = labelAndDesc
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = groupedShape(index, refreshOptions.size),
+                            color = CardColor,
+                            onClick = { onRefreshRateChange(hz) }
+                        ) {
+                            SelectableRowContent(
+                                headline = label,
+                                supporting = desc,
+                                selected = refreshRateHz == hz
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                text = "Settings are saved on this device. Refresh rate needs Android 12+; unsupported rates fall back to the system choice.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectableRowContent(headline: String, supporting: String, selected: Boolean) {
+    Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        } else {
+            Box(modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun UsagePage(onBack: () -> Unit) {
+    val steps = listOf(
+        "Install KernelSU-Next or KernelSU first (RealRoot never installs a manager).",
+        "Start the Shizuku server and grant RealRoot permission.",
+        "Tap Root now on the Home tab.",
+        "Watch the Log tab; success shows Root is active and ends with KSU_LOADED. Allow apps in the KernelSU manager afterwards.",
+        "Root is temporary: after a reboot, start Shizuku again and tap Root now, or enable Auto-root on boot (needs Shizuku running after boot; seamless with autostart-capable Shizuku like Shizuku-Next).",
+        "If a run fails, reboot to clean parked processes; never force-kill them."
+    )
+    SubpageScaffold(title = "Usage & Safety", onBack = onBack) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                steps.forEachIndexed { index, step ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = groupedShape(index, steps.size),
+                        color = CardColor
+                    ) {
+                        GuideStep(number = (index + 1).toString(), text = step)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicesPage(onBack: () -> Unit) {
+    val profiles = listOf(
+        "gt6t-1200" to "6.1.141-android14-11-o-gf61012bbfa24",
+        "gt6t-1310" to "6.1.157-android14-11-o-g00d81d97d759",
+        "gt6t-1320" to "6.1.157-android14-11-o-g81a959b30460",
+        "gt6-1310" to "6.1.157-android14-11-o-gb97151f644be",
+        "gt6-1701" to "6.1.157-android14-11-o-gfa18a61ca1b1",
+        "p3-1310" to "6.1.157-android14-11-o-g8efbdb60faf9",
+        "p3pro-1300" to "6.1.157-android14-11-o-g00d81d97d759",
+        "p3pro-1310" to "6.1.157-android14-11-o-ga6a5f9ef684f",
+        "p3ultra-1310" to "6.1.157-android14-11-o-gb2e0d6cd47c6",
+        "p4-1300" to "6.1.157-android14-11-o-g27a80b5f4580"
+    )
+    SubpageScaffold(title = "Supported devices", onBack = onBack) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                profiles.forEachIndexed { index, (profile, kernel) ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = groupedShape(index, profiles.size + 1),
+                        color = CardColor
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = profile,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = kernel,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = GroupBottomShape,
+                    color = CardColor
+                ) {
+                    Text(
+                        text = "One multi-profile realroot binary covers every build; .1300 phones (GT6T, GT6, P3 Pro) share the same kernel image. Unrecognized kernels are rejected safely without touching the kernel.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsPage(
+    isShizukuReady: Boolean,
+    isExecuting: Boolean,
+    onRunCommand: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    SubpageScaffold(title = "Binary diagnostics", onBack = onBack) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = GroupTopShape,
+                    color = CardColor
+                ) {
+                    DiagnosticCommandRow(
+                        icon = Icons.Rounded.TrackChanges,
+                        command = "target",
+                        description = "Detect kernel, print profile and timer site. No writes.",
+                        enabled = isShizukuReady && !isExecuting,
+                        onRun = { onRunCommand("target") }
+                    )
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = GroupMiddleShape,
+                    color = CardColor
+                ) {
+                    DiagnosticCommandRow(
+                        icon = Icons.Rounded.Sensors,
+                        command = "probe",
+                        description = "Run the page-type probe only.",
+                        enabled = isShizukuReady && !isExecuting,
+                        onRun = { onRunCommand("probe") }
+                    )
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = GroupBottomShape,
+                    color = CardColor
+                ) {
+                    DiagnosticCommandRow(
+                        icon = Icons.Rounded.BugReport,
+                        command = "leak",
+                        description = "Run the fake-cred leak only. No plant writes.",
+                        enabled = isShizukuReady && !isExecuting,
+                        onRun = { onRunCommand("leak") }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun updateSupportingText(state: UpdateCheckState): String = when (state) {
+    is UpdateCheckState.Idle -> "Check if a newer version is available"
+    is UpdateCheckState.Checking -> "Checking…"
+    is UpdateCheckState.UpToDate -> "Up to date · v${state.latest}"
+    is UpdateCheckState.Available -> "Update available: v${state.latest}"
+    is UpdateCheckState.Failed -> "Couldn't check: tap to retry"
+}
+
+private fun appearanceSummary(mode: ThemeMode, dynamic: Boolean, refreshHz: Float): String {
+    val themeLabel = when (mode) {
+        ThemeMode.SYSTEM -> "System"
+        ThemeMode.LIGHT -> "Light"
+        ThemeMode.DARK -> "Dark"
+    }
+    val refreshLabel = if (refreshHz > 0f) "${refreshHz.toInt()} Hz" else "Auto"
+    return if (dynamic) "$themeLabel · Dynamic · $refreshLabel"
+    else "$themeLabel · Static · $refreshLabel"
+}
+
+@Composable
+private fun AboutIconBadge(icon: ImageVector, container: Color, content: Color) {
+    Surface(shape = CircleShape, color = container, contentColor = content) {
+        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticCommandRow(
+    icon: ImageVector,
+    command: String,
+    description: String,
+    enabled: Boolean,
+    onRun: () -> Unit
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AboutIconBadge(
+            icon = icon,
+            container = MaterialTheme.colorScheme.secondaryContainer,
+            content = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "fps $command",
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        FilledTonalButton(
+            onClick = onRun,
+            enabled = enabled,
+            shape = ButtonShape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.height(36.dp)
+        ) {
+            Text("Run", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun GuideStep(
+    number: String,
+    text: String
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(26.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Text(
+                    text = number,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
