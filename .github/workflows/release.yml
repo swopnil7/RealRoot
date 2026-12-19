@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk RealRoot.apk
+          ls -lh RealRoot.apk
+
+      - name: Upload APK artifact (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RealRoot
+          path: RealRoot.apk
+
+      - name: Publish GitHub release with APK (tag push)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RealRoot ${{ github.ref_name }}
+          files: RealRoot.apk
+          generate_release_notes: true
+          body: |
+            Signed release build of RealRoot (built by GitHub Actions).
+
+            - Package: `com.swopnil7.realroot`
+            - Version: `${{ github.ref_name }}`
+            - Min SDK: 29 / Target SDK: 35 (compileSdk 37)
+            - Supported devices: GT6T, GT6, P3, P3 Pro, P3 Ultra and P4 (matched by exact kernel build; see README)
+
+            See the [README](https://github.com/${{ github.repository }}#readme) for setup and usage.
