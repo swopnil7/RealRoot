@@ -4,7 +4,7 @@
 
 RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you root until you reboot. Nothing permanent is changed on the phone: reboot (or tap **Turn off root & reboot**) and root is gone.
 
-> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, P3, P3 Pro, P3 Ultra and P4. More devices will be added over time.
+> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, P3, P3 Pro, P3 Ultra and P4. More devices will be added over time.
 
 > **Use on a phone you own.** Root is temporary and nothing permanent is flashed. A failed run may reboot the phone once; auto-root won't keep retrying after an unfinished attempt.
 
@@ -14,10 +14,11 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 |---|---|
 | Realme GT6T | `6.1.141-android14-11-o-gf61012bbfa24`<br>`6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-g81a959b30460`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
 | Realme GT6 (RMX3851) | `6.1.157-android14-11-o-gb97151f644be`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
-| Realme P3 (RMX5070) | `6.1.157-android14-11-o-g8efbdb60faf9` |
+| Realme P3 (RMX5070) | `6.1.157-android14-11-o-g8efbdb60faf9`<br>`6.1.157-android14-11-o-g459d796344bf` |
 | Realme P3 Pro (RMX5032) | `6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-ga6a5f9ef684f` |
-| Realme P3 Ultra | `6.1.157-android14-11-o-gb2e0d6cd47c6` |
+| Realme P3 Ultra | `6.1.157-android14-11-o-gb2e0d6cd47c6`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
 | Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580` |
+| Realme GT7 (RMX5061) | `6.1.157-android14-11-o-g78d995d4a8ab`<br>`6.1.172-android14-11-o-gda8dce8b8555` |
 
 More devices will be added over time. If your exact kernel build is not supported, RealRoot will refuse to run rather than guess.
 
@@ -81,7 +82,7 @@ For an unverified profile, always run target, probe and leak before any fake.
 
 ### Auto-root on boot
 
-A boot receiver starts a foreground watchdog service that polls for Shizuku (every 5s, up to 15 minutes) and then runs the same guarded one-tap flow in the background, logging to the boot log. If a previous attempt never finished (for example the device rebooted mid-run), a boot-loop guard disarms the feature and Home shows a banner with a Re-enable button. Shizuku's server does not survive reboot on its own; with an autostart-capable Shizuku build the flow is fully automatic.
+A boot receiver starts a foreground watchdog service that waits for Shizuku (up to 15 minutes) and then runs the same guarded one-tap flow in the background, logging to the boot log. Shizuku's server does not survive reboot on its own: start Shizuku once after boot and auto-root runs automatically; with a Shizuku build that autostarts itself, the whole flow is automatic. If auto-root attempts are interrupted by rebooting in three distinct boots, a boot-loop guard disarms the feature and Home shows a banner with a Re-enable button.
 
 ### Adding a device
 
