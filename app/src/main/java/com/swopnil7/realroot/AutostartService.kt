@@ -12,8 +12,10 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.swopnil7.realroot.shizuku.ManagerKind
-import com.swopnil7.realroot.ui.RootController
+import com.swopnil7.realroot.ui.RootRunCoordinator
+import com.swopnil7.realroot.ui.RootRunSource
 import com.swopnil7.realroot.ui.RootStep
+import com.swopnil7.realroot.shizuku.Priv
 import com.swopnil7.realroot.shizuku.ShizukuManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,18 +55,24 @@ class AutostartService : Service() {
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var backendLabel: String? = null
 
+        var bindRequested = false
         while (System.currentTimeMillis() < deadline) {
             val shizuku = runCatching {
                 ShizukuManager.isShizukuAvailable() && ShizukuManager.hasPermission()
             }.getOrDefault(false)
-            backendLabel = if (shizuku) "Shizuku" else null
+            if (shizuku && !bindRequested) {
+                ShizukuManager.bindUserService()
+                bindRequested = true
+            }
+            val ready = shizuku && Priv.isShellReady(this)
+            backendLabel = if (ready) "Shizuku" else null
             if (backendLabel != null) break
-            delay(5000)
+            delay(3000)
         }
 
         if (backendLabel == null) {
             BootLog.append(this, "watchdog timed out waiting for backend")
-            BootPrefs.setRunning(this, false)
+            BootPrefs.clearRunning(this)
             stopSelf()
             return
         }
@@ -77,35 +85,19 @@ class AutostartService : Service() {
             ManagerKind.valueOf(prefs.getString("kind", ManagerKind.STOCK.name) ?: ManagerKind.STOCK.name)
         }.getOrDefault(ManagerKind.STOCK)
 
-        val result = RootController.runOneTap(
+        val result = RootRunCoordinator.startOrAttach(
             context = this,
+            source = RootRunSource.SERVICE,
             kind = kind,
-            log = { line ->
+            auto = true,
+            appendLog = { line ->
                 BootLog.append(this, line)
                 updateNotification(line.take(90))
-            },
-            onStep = { step ->
-                updateNotification(
-                    when (step) {
-                        RootStep.PREFLIGHT -> "Auto-root: checking kernel…"
-                        RootStep.MANAGER -> "Auto-root: checking manager…"
-                        RootStep.RUNNING -> "Auto-root: running exploit…"
-                        RootStep.VERIFYING -> "Auto-root: verifying su…"
-                        RootStep.SUCCESS -> "Root ready"
-                        RootStep.UNSUPPORTED -> "Auto-root: unsupported kernel"
-                        RootStep.FAILED -> "Auto-root: failed (see app log)"
-                        RootStep.IDLE -> "Auto-root…"
-                    }
-                )
-            },
-            onFailedStep = {},
-            onDeviceInfo = { _, _ -> },
-            onManagerKinds = {},
-            onDeployed = {}
+            }
         )
 
         BootLog.append(this, "watchdog: auto-root finished with $result")
-        BootPrefs.setRunning(this, false)
+        BootPrefs.clearRunning(this)
         if (result == RootStep.SUCCESS) {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(

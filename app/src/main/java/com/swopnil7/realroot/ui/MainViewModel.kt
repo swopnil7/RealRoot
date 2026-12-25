@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.swopnil7.realroot.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -57,7 +58,6 @@ data class MainUiState(
     val binaryDeploymentState: BinaryDeploymentStatus = BinaryDeploymentStatus.NotDeployed,
     val isExecuting: Boolean = false,
     val isDebugEnabled: Boolean = false,
-    val isDetachedMode: Boolean = true,
     val logs: List<String> = emptyList(),
     val kernelRelease: String = "unknown",
     val selectedProfile: String = "auto",
@@ -81,7 +81,6 @@ private data class DeviceInfo(
 
 private data class ExtraUiState(
     val debug: Boolean,
-    val detached: Boolean,
     val logs: List<String>,
     val info: DeviceInfo,
     val step: RootStep,
@@ -122,11 +121,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            RootRunCoordinator.state.collect { shared ->
+                if (shared.runId != null) {
+                    _isExecuting.value = shared.isActive
+                    _rootStep.value = shared.step
+                    _failedStep.value = shared.failedStep
+                    _logs.value = shared.lines
+                    if (shared.finished) {
+                        _rooted.value = when (shared.step) {
+                            RootStep.SUCCESS -> true
+                            RootStep.FAILED, RootStep.UNSUPPORTED -> false
+                            else -> _rooted.value
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private val _isDebugEnabled = MutableStateFlow(false)
     val isDebugEnabled: StateFlow<Boolean> = _isDebugEnabled.asStateFlow()
-
-    private val _isDetachedMode = MutableStateFlow(true)
-    val isDetachedMode: StateFlow<Boolean> = _isDetachedMode.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
@@ -309,10 +325,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshRooted() {
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) return
         viewModelScope.launch {
+            val ready = Priv.isShellReady(getApplication())
+            if (!ready) return@launch
             val nowRooted = ShellExecutionManager.checkSuWorks(getApplication())
             _rooted.value = nowRooted
-            // A stale SUCCESS must not keep showing ticks once root is gone.
             if (!nowRooted && _rootStep.value == RootStep.SUCCESS) {
                 _rootStep.value = RootStep.IDLE
                 _failedStep.value = null
@@ -328,8 +346,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isExecuting,
         combine(
             combine(_installedKinds, _failedStep) { kinds, failed -> kinds to failed },
-            combine(isDebugEnabled, isDetachedMode, logs, _deviceInfo) { debug, detached, logList, info ->
-                ExtraUiState(debug, detached, logList, info, RootStep.IDLE, null, false)
+            combine(isDebugEnabled, logs, _deviceInfo) { debug, logList, info ->
+                ExtraUiState(debug, logList, info, RootStep.IDLE, null, false)
             },
             combine(
                 combine(rootStep, managerInstalled, autoRootEnabled, rooted, managerKind) { step, manager, auto, isRooted, kind ->
@@ -357,7 +375,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             binaryDeploymentState = deployState,
             isExecuting = executing,
             isDebugEnabled = extra.debug,
-            isDetachedMode = extra.detached,
             logs = extra.logs,
             kernelRelease = extra.info.kernelRelease,
             selectedProfile = extra.info.profile,
@@ -428,23 +445,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshManagers()
         viewModelScope.launch {
             BootLog.drain(getApplication()).forEach { addLog("[BOOT] $it") }
+            BootPrefs.lastRunLogRunId(getApplication())?.let { runId ->
+                val lines = BootPrefs.readRunLog(getApplication(), runId)
+                if (lines.isNotEmpty() && _logs.value.isEmpty()) {
+                    _logs.value = lines
+                }
+            }
         }
     }
 
     fun toggleDebugEnabled() {
         _isDebugEnabled.update { !it }
         addLog("Debug mode toggled to ${_isDebugEnabled.value}")
-    }
-
-    fun toggleDetachedMode() {
-        setDetachedMode(!_isDetachedMode.value)
-    }
-
-    fun setDetachedMode(enabled: Boolean) {
-        if (_isDetachedMode.value == enabled) return
-        _isDetachedMode.value = enabled
-        val modeStr = if (enabled) "Detached (Background nohup)" else "Attached (Live Terminal Console)"
-        addLog("Start mode set to $modeStr")
     }
 
     fun updateShizukuPermissionState() {
@@ -475,14 +487,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkBinaryStatus() {
         viewModelScope.launch {
-            val selection = BinaryDeployer.selectBinaryForDevice(getApplication())
+            val backendReady = Priv.isShellReady(getApplication())
+            val selection = if (backendReady) {
+                BinaryDeployer.selectBinaryForDevice(getApplication())
+            } else {
+                null
+            }
             if (selection != null) {
                 setDeviceInfo(DeviceInfo(selection.kernelRelease, selection.profileLabel))
             }
             val kinds = ManagerInstaller.installedKinds(getApplication())
             syncInstalledKinds(kinds)
-            val exists = if (selection != null) {
-                BinaryDeployer.isBinaryDeployed(getApplication(), selection.destPath)
+            val exists = if (backendReady && selection != null) {
+                val expected = BinaryDeployer.expectedChecksum(getApplication(), selection)
+                BinaryDeployer.isBinaryDeployed(getApplication(), selection.destPath, expected)
             } else {
                 false
             }
@@ -512,8 +530,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Primary status action: request permission when the server runs,
+     *  otherwise open Shizuku so the user can start it (no app can start
+     *  the server itself). */
+    fun startShizukuOrRequestPermission(context: Context = getApplication()) {
+        if (ShizukuManager.isShizukuAvailable()) {
+            checkPermissionAndRequest()
+            return
+        }
+        _shizukuPermissionState.value = ShizukuPermissionStatus.NOT_AVAILABLE
+        addLog("Shizuku server is stopped: opening Shizuku so you can start it.")
+        val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            ?: android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api")
+            )
+        runCatching { context.startActivity(intent) }
+            .onFailure { addLog("[ERROR] Could not open Shizuku: ${it.message}") }
+    }
+
     fun prepareBinaryAndRunTarget(context: Context = getApplication()) {
-        if (_isExecuting.value) {
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] Process execution already in progress.")
             return
         }
@@ -531,6 +568,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     setDeviceInfo(DeviceInfo(it.kernelRelease, it.profileLabel))
                 }
                 checkBinaryStatus()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Error running prepare binary and target", e)
                 addLog("[ERROR] Failed prepare and target execution: ${e.message}")
@@ -542,24 +581,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runStartFake(context: Context = getApplication()) {
-        if (_isExecuting.value) {
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] Process execution already in progress.")
             return
         }
 
-        val isDetached = _isDetachedMode.value
         viewModelScope.launch {
             _isExecuting.value = true
-            val modeLabel = if (isDetached) "detached (nohup)" else "attached (live terminal)"
-            addLog("Triggered start fake process ($modeLabel)...")
+            addLog("Triggered start fake process (live terminal)...")
 
             try {
-                ShellExecutionManager.runStartFake(context, isDetached).collect { logLine ->
+                ShellExecutionManager.runStartFake(context, isDetached = false).collect { logLine ->
                     addLog(logLine)
                 }
                 BinaryDeployer.lastSelection?.let {
                     setDeviceInfo(DeviceInfo(it.kernelRelease, it.profileLabel))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Error running fake process", e)
                 addLog("[ERROR] Failed to run fake process: ${e.message}")
@@ -574,7 +613,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun readDetachedLog() {
-        if (_isExecuting.value) {
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] Process execution already in progress.")
             return
         }
@@ -585,6 +624,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ShellExecutionManager.readDetachedLog(getApplication()).collect { logLine ->
                     addLog(logLine)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Error reading detached log", e)
                 addLog("[ERROR] Failed to read log: ${e.message}")
@@ -595,7 +636,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runSingleCommand(arg: String, context: Context = getApplication()) {
-        if (_isExecuting.value) {
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] Process execution already in progress.")
             return
         }
@@ -611,6 +652,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 BinaryDeployer.lastSelection?.let {
                     setDeviceInfo(DeviceInfo(it.kernelRelease, it.profileLabel))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Error running single command $arg", e)
                 addLog("[ERROR] Failed to run command $arg: ${e.message}")
@@ -628,13 +671,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One-tap flow: preflight (supported kernel?) → install KernelSU
-     * manager if missing → deploy + run fake (detached) → poll the
-     * detached log / verify `su`. Saves a history log at the end.
+     * One-tap flow: preflight (supported kernel?) → manager check →
+     * deploy + run fake (live stream) → verify live `su`.
      */
     fun oneTapRoot(context: Context = getApplication(), auto: Boolean = false) {
-        if (_isExecuting.value) {
-            addLog("[WARN] A run is already in progress.")
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
+            addLog("[WARN] A root run is already active; attaching to it instead of starting another.")
             return
         }
         viewModelScope.launch {
@@ -643,36 +685,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val tag = if (auto) "auto-root" else "one-tap root"
             addLog("=== $tag started ===")
             try {
-                val result = RootController.runOneTap(
+                val result = RootRunCoordinator.startOrAttach(
                     context = context,
+                    source = if (auto) RootRunSource.SERVICE else RootRunSource.UI,
                     kind = _managerKind.value,
-                    log = { addLog(it) },
-                    onStep = { _rootStep.value = it },
-                    onFailedStep = { _failedStep.value = it },
-                    onDeviceInfo = { kernel, profile ->
-                        setDeviceInfo(DeviceInfo(kernel, profile))
-                    },
-                    onManagerKinds = { kinds -> syncInstalledKinds(kinds) },
-                    onDeployed = { _binaryDeploymentState.value = BinaryDeploymentStatus.Deployed }
+                    auto = auto,
+                    appendLog = { line -> addLog(line) }
                 )
-                _rootStep.value = result
-                if (result == RootStep.FAILED && _failedStep.value == null) {
-                    _failedStep.value = when (result) {
-                        else -> 3
-                    }
-                }
+                val shared = RootRunCoordinator.state.value
+                _rootStep.value = shared.step
+                _failedStep.value = shared.failedStep
+                _logs.value = shared.lines
                 if (result == RootStep.SUCCESS) {
+                    _rooted.value = true
                     setManagerInstalled(true)
+                } else if (result == RootStep.FAILED) {
+                    _rooted.value = false
                 }
+            } catch (e: CancellationException) {
+                // The shared run continues in RootRunCoordinator's scope.
+                throw e
             } finally {
                 _isExecuting.value = false
-                HistoryStore.save(context, if (auto) "auto-root (boot)" else "one-tap root", _logs.value)
-                if (auto) BootPrefs.setRunning(context, false)
-                // Brief poll so the rooted badge does not lag a verify
-                // that timed out while the detached run was finishing.
-                _rooted.value = ShellExecutionManager.awaitSuWorks(
-                    context, timeoutMs = 10_000, intervalMs = 2_000
-                )
+                if (auto) BootPrefs.clearRunning(context)
                 checkBinaryStatus()
             }
         }
@@ -689,10 +724,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoRootHandled = true
         viewModelScope.launch {
             addLog("[AUTO] Auto-root armed: waiting for Shizuku...")
+            if (RootRunCoordinator.state.value.isActive) {
+                addLog("[AUTO] A root run is already active; not starting another.")
+                return@launch
+            }
             repeat(120) {
                 updateShizukuPermissionState()
                 val ready = _shizukuPermissionState.value == ShizukuPermissionStatus.GRANTED &&
-                    _isUserServiceBound.value
+                    _isUserServiceBound.value && Priv.isShellReady(getApplication())
                 if (ready) {
                     addLog("[AUTO] Backend ready: running one-tap root.")
                     oneTapRoot(auto = true)
@@ -701,7 +740,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 delay(5000)
             }
             addLog("[AUTO] Timed out waiting for Shizuku. Start the Shizuku server and tap Root now manually.")
-            BootPrefs.setRunning(getApplication(), false)
+            BootPrefs.clearRunning(getApplication())
         }
     }
 
@@ -720,7 +759,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * so history is saved BEFORE issuing it.
      */
     fun turnOffRoot(context: Context = getApplication()) {
-        if (_isExecuting.value) return
+        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) return
         viewModelScope.launch {
             _isExecuting.value = true
             try {
@@ -734,7 +773,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // watchdog would simply re-root after this reboot. (Manual
                 // Root now still works; re-enable the toggle any time.)
                 BootPrefs.setEnabled(context, false)
-                BootPrefs.setRunning(context, false)
+                BootPrefs.clearRunning(context)
                 _autoRootEnabled.value = false
                 _autoRootDisarmed.value = false
                 addLog("[ROOT-OFF] Auto-root on boot disabled — root stays off after the restart until you Root now again or re-enable it.")
@@ -754,9 +793,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     addLog("[ROOT-OFF] " + out.replace("\n", " ").take(180))
                     if (out.contains("__REBOOT_SENT__")) {
                         addLog("[ROOT-OFF] Reboot issued: root will be off after the restart. Start Shizuku again after boot to root again.")
-                    } else {
+                    } else if (Priv.isShellReady(context)) {
                         addLog("[ROOT-OFF] Reboot command did not take effect: reboot the phone manually to finish turning root off.")
                         _rooted.value = ShellExecutionManager.checkSuWorks(context)
+                    } else {
+                        addLog("[ROOT-OFF] Backend stopped while rebooting; root state will be rechecked after the restart.")
                     }
                     runCatching { HistoryStore.save(context, "turn off root", _logs.value) }
                 }

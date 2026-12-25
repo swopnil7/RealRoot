@@ -4,6 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Persisted state for the "Auto-root on boot" switch.
@@ -12,15 +16,21 @@ import android.util.Log
  * and cannot restart itself, so after boot the user still has to start
  * Shizuku once. RealRoot then notices the binder,
  * runs the one-tap flow automatically, and clears the running flag.
- * If a previous automatic attempt never finished (e.g. the device
- * rebooted mid-run), the receiver disarms the feature instead of
- * risking a boot loop: same guard as Shark-en's receiver.
+ * If automatic attempts are interrupted by rebooting in three
+ * distinct kernel boots, the receiver disarms the feature instead of
+ * risking a boot loop. Duplicate BOOT_COMPLETED broadcasts within
+ * one boot share a boot_id and never trip the guard by themselves.
  */
 object BootPrefs {
     private const val FILE = "realroot_auto_root"
     const val KEY_ENABLED = "auto_root_on_boot"
     const val KEY_RUNNING = "auto_root_in_progress"
+    const val KEY_RUNNING_BOOT_ID = "auto_root_running_boot_id"
     const val KEY_DISARMED = "auto_root_disarmed"
+    const val KEY_SUSPECT_BOOT_ID = "auto_root_suspect_boot_id"
+    const val KEY_SUSPECT_COUNT = "auto_root_suspect_count"
+    const val KEY_LAST_SUCCESS_BOOT_ID = "auto_root_last_success_boot_id"
+    const val KEY_RUN_LOG_RUN_ID = "auto_root_run_log_run_id"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -29,30 +39,129 @@ object BootPrefs {
         prefs(context).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(context: Context, value: Boolean) {
-        prefs(context).edit()
+        val edit = prefs(context).edit()
             .putBoolean(KEY_ENABLED, value)
             .putBoolean(KEY_DISARMED, false)
-            .apply()
+        if (!value) {
+            edit.remove(KEY_RUNNING_BOOT_ID)
+                .putBoolean(KEY_RUNNING, false)
+                .remove(KEY_SUSPECT_BOOT_ID)
+                .putInt(KEY_SUSPECT_COUNT, 0)
+        }
+        edit.apply()
     }
 
     /** True when the boot-loop guard disarmed auto-root (distinct from a manual toggle-off). */
     fun isDisarmed(context: Context): Boolean =
         prefs(context).getBoolean(KEY_DISARMED, false)
 
+    fun runningBootId(context: Context): String? =
+        prefs(context).getString(KEY_RUNNING_BOOT_ID, null)
+
+    fun isRunningForBoot(context: Context, bootId: String?): Boolean {
+        if (!prefs(context).getBoolean(KEY_RUNNING, false)) return false
+        val runningBoot = runningBootId(context)
+        return bootId.isNullOrBlank() || runningBoot.isNullOrBlank() || runningBoot == bootId
+    }
+
+    /** Legacy callers without a boot id use the plain flag. */
     fun isRunning(context: Context): Boolean =
         prefs(context).getBoolean(KEY_RUNNING, false)
 
-    fun setRunning(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean(KEY_RUNNING, value).apply()
+    fun setRunning(context: Context, value: Boolean, bootId: String? = null) {
+        if (!value) {
+            clearRunning(context, bootId)
+            return
+        }
+        prefs(context).edit()
+            .putBoolean(KEY_RUNNING, true)
+            .putString(KEY_RUNNING_BOOT_ID, bootId?.takeIf { it.isNotBlank() })
+            .apply()
+    }
+
+    fun clearRunningIfBoot(context: Context, bootId: String?) {
+        clearRunning(context, bootId)
+    }
+
+    fun clearRunning(context: Context, bootId: String? = null) {
+        val runningBoot = runningBootId(context)
+        if (!bootId.isNullOrBlank() && !runningBoot.isNullOrBlank() && runningBoot != bootId) return
+        prefs(context).edit()
+            .putBoolean(KEY_RUNNING, false)
+            .remove(KEY_RUNNING_BOOT_ID)
+            .apply()
+    }
+
+    fun markAutoRootSucceeded(context: Context) {
+        val bootId = prefs(context).getString(KEY_RUNNING_BOOT_ID, null)
+        prefs(context).edit()
+            .putBoolean(KEY_RUNNING, false)
+            .remove(KEY_RUNNING_BOOT_ID)
+            .remove(KEY_SUSPECT_BOOT_ID)
+            .putInt(KEY_SUSPECT_COUNT, 0)
+            .putString(KEY_LAST_SUCCESS_BOOT_ID, bootId)
+            .apply()
+    }
+
+    /**
+     * Called on the next boot. A running flag left from a *different*
+     * boot_id means the previous attempt was interrupted by that reboot.
+     * Count it as one suspect boot; only repeated suspect boots across
+     * distinct kernel boots disarm auto-root. Duplicate BOOT_COMPLETED
+     * broadcasts inside one boot share the boot_id and are ignored.
+     */
+    fun recordInterruptedPreviousBootIfNeeded(context: Context, currentBootId: String?): Boolean {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_RUNNING, false)) return false
+        val runningBoot = p.getString(KEY_RUNNING_BOOT_ID, null)
+        if (currentBootId.isNullOrBlank() || runningBoot.isNullOrBlank() || runningBoot == currentBootId) {
+            return false
+        }
+        if (p.getString(KEY_SUSPECT_BOOT_ID, null) == runningBoot) {
+            // Already counted this interrupted boot; just clear stale state.
+            p.edit().putBoolean(KEY_RUNNING, false).remove(KEY_RUNNING_BOOT_ID).apply()
+            return false
+        }
+        val count = p.getInt(KEY_SUSPECT_COUNT, 0) + 1
+        if (count >= MAX_SUSPECT_BOOT_COUNT) {
+            disarm(context)
+            return true
+        }
+        p.edit()
+            .putBoolean(KEY_RUNNING, false)
+            .remove(KEY_RUNNING_BOOT_ID)
+            .putString(KEY_SUSPECT_BOOT_ID, runningBoot)
+            .putInt(KEY_SUSPECT_COUNT, count)
+            .apply()
+        return false
     }
 
     fun disarm(context: Context) {
         prefs(context).edit()
             .putBoolean(KEY_ENABLED, false)
             .putBoolean(KEY_RUNNING, false)
+            .remove(KEY_RUNNING_BOOT_ID)
             .putBoolean(KEY_DISARMED, true)
             .apply()
     }
+
+    fun appendRunLog(context: Context, runId: String, line: String) {
+        val dir = File(context.filesDir, "runlogs").apply { mkdirs() }
+        val file = File(dir, "$runId.log")
+        runCatching { file.appendText("$line\n") }
+        prefs(context).edit().putString(KEY_RUN_LOG_RUN_ID, runId).apply()
+    }
+
+    fun readRunLog(context: Context, runId: String): List<String> {
+        val file = File(File(context.filesDir, "runlogs"), "$runId.log")
+        if (!file.exists()) return emptyList()
+        return runCatching { file.readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
+    }
+
+    fun lastRunLogRunId(context: Context): String? =
+        prefs(context).getString(KEY_RUN_LOG_RUN_ID, null)
+
+    private const val MAX_SUSPECT_BOOT_COUNT = 3
 }
 
 /**
@@ -87,17 +196,22 @@ class AutoRootBootReceiver : BroadcastReceiver() {
             intent.action != "android.intent.action.QUICKBOOT_POWERON"
         ) return
 
-        BootLog.append(context, "receiver fired action=$intent.action enabled=${BootPrefs.isEnabled(context)} running=${BootPrefs.isRunning(context)}")
+        val bootId = readBootIdBlocking(context)
+        BootLog.append(context, "receiver fired action=$intent.action enabled=${BootPrefs.isEnabled(context)} running=${BootPrefs.isRunning(context)} boot_id=$bootId")
         if (!BootPrefs.isEnabled(context)) return
 
-        if (BootPrefs.isRunning(context)) {
-            BootPrefs.disarm(context)
-            BootLog.append(context, "previous attempt never finished -> disarmed (boot-loop guard)")
-            Log.w(TAG, "Previous auto-root attempt never finished; disabled")
+        val disarmedNow = BootPrefs.recordInterruptedPreviousBootIfNeeded(context, bootId)
+        if (disarmedNow) {
+            BootLog.append(context, "repeated interrupted auto-root boots -> disarmed (boot-loop guard)")
+            Log.w(TAG, "Repeated interrupted auto-root boots; disabled")
+            return
+        }
+        if (BootPrefs.isRunningForBoot(context, bootId)) {
+            BootLog.append(context, "auto-root already running for this boot; ignoring duplicate broadcast")
             return
         }
 
-        BootPrefs.setRunning(context, true)
+        BootPrefs.setRunning(context, true, bootId)
         // Prefer the watchdog service: it survives activity-launch blocks
         // and retries until Shizuku appears (it can take minutes to come
         // up after boot: the user starts its server manually).
@@ -121,7 +235,7 @@ class AutoRootBootReceiver : BroadcastReceiver() {
                 .onSuccess { BootLog.append(context, "activity launch requested (fallback)") }
                 .onFailure {
                     BootLog.append(context, "activity launch FAILED: $it (running flag cleared)")
-                    BootPrefs.setRunning(context, false)
+                    BootPrefs.clearRunning(context, bootId)
                     Log.w(TAG, "Could not start auto root: $it")
                 }
         }
@@ -131,3 +245,7 @@ class AutoRootBootReceiver : BroadcastReceiver() {
         const val TAG = "RealRootAutoRoot"
     }
 }
+
+private fun readBootIdBlocking(context: Context): String = runCatching {
+    File("/proc/sys/kernel/random/boot_id").readText().trim()
+}.getOrDefault("")

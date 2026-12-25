@@ -90,8 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val autoRoot = intent?.getBooleanExtra(EXTRA_AUTO_ROOT, false) == true ||
-            BootPrefs.isRunning(this)
+        val autoRoot = intent?.getBooleanExtra(EXTRA_AUTO_ROOT, false) == true
         setContent {
             val vm: MainViewModel = viewModel()
             mainViewModel = vm
@@ -155,21 +154,15 @@ fun RealRootApp(
         uiState = uiState,
         currentTab = currentTab,
         onSelectTab = { currentTab = it },
-        onRequestPermission = { viewModel.checkPermissionAndRequest() },
+        onRequestPermission = { viewModel.startShizukuOrRequestPermission(context) },
         onRefreshStatus = {
             viewModel.updateShizukuPermissionState()
             viewModel.checkBinaryStatus()
         },
-        onSetDetachedMode = { viewModel.setDetachedMode(it) },
         onSetAutoRoot = { viewModel.setAutoRootEnabled(it) },
         onOneTapRoot = { viewModel.oneTapRoot(context) },
         onSelectManager = { viewModel.setManagerKind(it) },
         onTurnOffRoot = { viewModel.turnOffRoot(context) },
-        onOpenShizuku = {
-            val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api"))
-            runCatching { context.startActivity(intent) }
-        },
         onReadDetachedLog = { viewModel.readDetachedLog() },
         onClearLogs = { viewModel.clearLogs() },
         onRunCommand = { arg ->
@@ -194,12 +187,10 @@ private fun RealRootScaffold(
     onSelectTab: (AppDestination) -> Unit,
     onRequestPermission: () -> Unit,
     onRefreshStatus: () -> Unit,
-    onSetDetachedMode: (Boolean) -> Unit,
     onSetAutoRoot: (Boolean) -> Unit,
     onOneTapRoot: () -> Unit,
     onSelectManager: (com.swopnil7.realroot.shizuku.ManagerKind) -> Unit,
     onTurnOffRoot: () -> Unit,
-    onOpenShizuku: () -> Unit,
     onReadDetachedLog: () -> Unit,
     onClearLogs: () -> Unit,
     onRunCommand: (String) -> Unit,
@@ -258,9 +249,7 @@ private fun RealRootScaffold(
                         onOneTapRoot = onOneTapRoot,
                         onSelectManager = onSelectManager,
                         onTurnOffRoot = onTurnOffRoot,
-                        onOpenShizuku = onOpenShizuku,
                         onSetAutoRoot = onSetAutoRoot,
-                        onSetDetachedMode = onSetDetachedMode,
                         onOpenLog = { onSelectTab(AppDestination.LOG) }
                     )
                     AppDestination.LOG -> LogScreen(
@@ -405,12 +394,10 @@ private fun RealRootDarkPreview() {
                 onSelectTab = {},
                 onRequestPermission = {},
                 onRefreshStatus = {},
-                onSetDetachedMode = {},
                 onSetAutoRoot = {},
                 onOneTapRoot = {},
                 onSelectManager = {},
                 onTurnOffRoot = {},
-                onOpenShizuku = {},
                 onReadDetachedLog = {},
                 onClearLogs = {},
                 onRunCommand = {},
