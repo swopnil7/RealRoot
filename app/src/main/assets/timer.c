@@ -2400,6 +2400,8 @@ static const struct target_profile *const g_profiles[] = {
 
 #define NPROFILES (sizeof(g_profiles) / sizeof(g_profiles[0]))
 
+static int g_allow_unknown;
+
 static void detect_target(void)
 {
     struct utsname u;
@@ -2444,6 +2446,14 @@ static void detect_target(void)
     }
 
     logf("[+] device=%s kernel=%s\n", g_device, g_kernel);
+
+    if (i == NPROFILES && g_allow_unknown)
+    {
+        logf("[survey] unknown kernel \"%s\": continuing with default "
+             "profile %s for measurement only (no writes)\n",
+             g_kernel, g_tgt->name);
+        return;
+    }
 
     if (i == NPROFILES)
     {
@@ -2604,6 +2614,12 @@ int main(int argc, char **argv)
          argc > 1 && argv[1] ? argv[1] : "(none)");
     if (argc > 1 && !strcmp(argv[1], "wait"))
         return wait_child_main(argc > 2 ? argv[2] : "verify");
+
+    /* Read-only measuring modes must work on kernels with no profile
+     * yet: survey groups raw allocations, probe/leak only observe. */
+    if (argc > 1 && (!strcmp(argv[1], "survey") || !strcmp(argv[1], "probe") ||
+                     !strcmp(argv[1], "leak") || !strcmp(argv[1], "ids")))
+        g_allow_unknown = 1;
 
     detect_target();
     if (argc > 1 && !strcmp(argv[1], "target"))
