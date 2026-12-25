@@ -44,14 +44,20 @@ object ShizukuManager {
         .daemon(false)
         .processNameSuffix("service")
         .debuggable(true)
-        .version(1)
+        .version(2)
 
     var userService: com.swopnil7.realroot.IUserService? = null
         private set
 
     fun isUserServiceBound(): Boolean {
         val service = userService ?: return false
-        return service.asBinder().isBinderAlive
+        val alive = runCatching { service.asBinder().isBinderAlive }.getOrDefault(false)
+        if (!alive) userService = null
+        return alive
+    }
+
+    fun clearStaleUserService() {
+        userService = null
     }
 
     private val serviceConnection = object : ServiceConnection {

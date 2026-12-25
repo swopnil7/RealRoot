@@ -17,6 +17,7 @@ interface PrivBackend {
     suspend fun ready(): Boolean
     suspend fun exec(command: String): String
     suspend fun writeFile(data: ByteArray, destPath: String): Boolean
+    suspend fun replaceFile(data: ByteArray, destPath: String): Boolean
 }
 
 object ShizukuBackend : PrivBackend {
@@ -41,14 +42,28 @@ object ShizukuBackend : PrivBackend {
         val userService = ShizukuManager.userService
             ?: return@withContext "ERROR: Shizuku UserService is not bound.\nEXIT_CODE:-1"
         runCatching { userService.execCommand(command) }
-            .getOrElse { "ERROR: ${it.message}\nEXIT_CODE:-1" }
+            .getOrElse {
+                ShizukuManager.clearStaleUserService()
+                "ERROR: ${it.message}\nEXIT_CODE:-1"
+            }
     }
 
     override suspend fun writeFile(data: ByteArray, destPath: String): Boolean =
         withContext(Dispatchers.IO) {
             awaitBound()
             val userService = ShizukuManager.userService ?: return@withContext false
-            runCatching { userService.writeBinaryFile(data, destPath) }.getOrDefault(false)
+            runCatching { userService.writeBinaryFile(data, destPath) }
+                .onFailure { ShizukuManager.clearStaleUserService() }
+                .getOrDefault(false)
+        }
+
+    override suspend fun replaceFile(data: ByteArray, destPath: String): Boolean =
+        withContext(Dispatchers.IO) {
+            awaitBound()
+            val userService = ShizukuManager.userService ?: return@withContext false
+            runCatching { userService.replaceBinaryFile(data, destPath) }
+                .onFailure { ShizukuManager.clearStaleUserService() }
+                .getOrDefault(false)
         }
 }
 
@@ -62,12 +77,29 @@ object Priv {
         return "ERROR: no privileged backend (start the Shizuku server and grant RealRoot permission).\nEXIT_CODE:-1"
     }
 
-    suspend fun writeFile(context: Context, data: ByteArray, destPath: String): Boolean {
+    suspend fun writeFile(context: Context, data: ByteArray, destPath: String): Boolean =
+        writeInternal(context, data, destPath, replace = false)
+
+    suspend fun replaceFile(context: Context, data: ByteArray, destPath: String): Boolean =
+        writeInternal(context, data, destPath, replace = true)
+
+    private suspend fun writeInternal(
+        context: Context,
+        data: ByteArray,
+        destPath: String,
+        replace: Boolean
+    ): Boolean {
         if (!ShizukuBackend.ready()) return false
 
         // Binder transactions cap out near ~1MB, so large files (manager
         // APKs) are written in chunks and assembled on-device.
-        if (data.size <= CHUNK_BYTES) return ShizukuBackend.writeFile(data, destPath)
+        if (data.size <= CHUNK_BYTES) {
+            return if (replace) {
+                ShizukuBackend.replaceFile(data, destPath)
+            } else {
+                ShizukuBackend.writeFile(data, destPath)
+            }
+        }
         val parts = ArrayList<String>()
         var index = 0
         var off = 0
@@ -86,6 +118,17 @@ object Priv {
 
     private const val CHUNK_BYTES = 512 * 1024
 
-    /** True when the Shizuku backend can run shell commands right now. */
-    suspend fun anyReady(context: Context): Boolean = ShizukuBackend.ready()
+    /** True when the Shizuku backend can actually answer a trivial command. */
+    suspend fun anyReady(context: Context): Boolean {
+        if (!ShizukuBackend.ready()) return false
+        return runCatching { exec(context, "true").contains("EXIT_CODE:0") }.getOrDefault(false)
+    }
+
+    /** True when the backend answers and the shell reports uid 2000. */
+    suspend fun isShellReady(context: Context): Boolean {
+        if (!ShizukuBackend.ready()) return false
+        return runCatching {
+            exec(context, "id -u").lines().any { it.trim() == "2000" }
+        }.getOrDefault(false)
+    }
 }

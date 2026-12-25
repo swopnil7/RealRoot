@@ -9,75 +9,218 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.text.isNotBlank
 
-/**
- * Shell Execution Manager for running Shizuku process commands.
- *
- * A single multi-profile binary (realroot) is deployed for every supported
- * kernel and auto-selects its profile from `uname -r` at startup:
- *   6.1.141 (build 1200), 6.1.157 (build 1310), 6.1.157 (build 1320),
- *   6.1.157 gb97151f644be (Realme GT6 RMX3851 build 1310),
- *   6.1.157 gfa18a61ca1b1 (Realme GT6 RMX3851 Android 17 build 17.0.1.200, derived + survey cross-checked),
- *   6.1.157 ga6a5f9ef684f (Realme P3 Pro RMX5032 build 1310),
- *   6.1.157 g27a80b5f4580 (Realme P4 RMX5110 build 1300, Android 16),
- *   6.1.157 g8efbdb60faf9 (Realme P3 RMX5070 build 1310),
- *   6.1.157 gb2e0d6cd47c6 (Realme P3 Ultra build 1310, Android 16)
- */
 object ShellExecutionManager {
     private const val TAG = "ShellExecutionManager"
+    private const val STREAM_POLL_INTERVAL_MS = 150L
 
-    private fun targetCommand(path: String) = "$path target"
+    sealed class EnsureBinaryResult {
+        data class Skipped(val selection: BinaryDeployer.KernelSelection) : EnsureBinaryResult()
+        data class Deployed(val selection: BinaryDeployer.KernelSelection) : EnsureBinaryResult()
+        data class Error(val message: String) : EnsureBinaryResult()
+    }
 
-    private fun fakeDetachedCommand(path: String, envPrefix: String = "") =
-        "${envPrefix}setsid nohup $path fake > /data/local/tmp/realroot_fake.log 2>&1 < /dev/null & sleep 2"
+    sealed class StreamEvent {
+        data class Line(val text: String) : StreamEvent()
+        data class Finished(val exitCode: Int) : StreamEvent()
+        data class Failed(val message: String) : StreamEvent()
+    }
 
-    private fun singleCommand(path: String, arg: String, envPrefix: String = "") = "${envPrefix}$path $arg"
+    private suspend fun ensureUserService(): Boolean {
+        if (!ShizukuManager.isShizukuAvailable() || !ShizukuManager.hasPermission()) return false
+        if (!ShizukuManager.isUserServiceBound()) {
+            ShizukuManager.bindUserService()
+            var retries = 15
+            while (!ShizukuManager.isUserServiceBound() && retries > 0) {
+                delay(200)
+                retries--
+            }
+        }
+        return ShizukuManager.isUserServiceBound()
+    }
+
+    suspend fun ensureBinaryDeployed(context: Context): EnsureBinaryResult = withContext(Dispatchers.IO) {
+        if (!(Priv.pick(context) != null && Priv.isShellReady(context))) {
+            return@withContext EnsureBinaryResult.Error("Shizuku shell backend is not answering.")
+        }
+        when (val result = BinaryDeployer.prepareBinary(context)) {
+            is BinaryDeployer.PrepareResult.Success -> {
+                if (result.deployed) {
+                    EnsureBinaryResult.Deployed(result.selection)
+                } else {
+                    EnsureBinaryResult.Skipped(result.selection)
+                }
+            }
+            is BinaryDeployer.PrepareResult.Error -> EnsureBinaryResult.Error(result.message)
+        }
+    }
 
     /**
-     * Executes a given shell command via ShizukuManager.newProcess.
-     * Streams stdout and stderr line-by-line and returns the exit code.
+     * Launches the exploit detached without holding the launcher shell open.
+     * Each one-tap run uses its own log, preventing stale markers and giving
+     * verification an unambiguous source.
      */
+    suspend fun launchDetachedFake(
+        context: Context,
+        destPath: String,
+        runId: String,
+        knownBase: String? = null,
+        knownSlide: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureUserService()) {
+                return@withContext Result.failure(IllegalStateException("Shizuku UserService is not bound."))
+            }
+            val service = ShizukuManager.userService
+                ?: return@withContext Result.failure(IllegalStateException("Shizuku UserService is not bound."))
+            val logPath = detachedLogPath(runId)
+            service.execCommand(": > $logPath")
+            val envPrefix = buildString {
+                if (!knownBase.isNullOrBlank()) append("FPS_KNOWN_BASE=$knownBase ")
+                if (!knownSlide.isNullOrBlank()) append("FPS_KNOWN_SLIDE=$knownSlide ")
+            }
+            val command = "${envPrefix}nohup $destPath fake </dev/null >$logPath 2>&1 &"
+            val started = runCatching { service.startProcess("realroot-launcher-$runId", command) }
+                .getOrElse {
+                    ShizukuManager.clearStaleUserService()
+                    false
+                }
+            if (started) Result.success(logPath) else Result.failure(IllegalStateException("Failed to launch detached exploit."))
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching detached fake", e)
+            ShizukuManager.clearStaleUserService()
+            Result.failure(e)
+        }
+    }
+
+    fun detachedLogPath(runId: String): String =
+        "/data/local/tmp/realroot_fake_${runId}.log"
+
+    suspend fun fetchDetachedLogLines(context: Context, logPath: String): List<String>? =
+        withContext(Dispatchers.IO) {
+            val result = withTimeoutOrNull(5_000) {
+                Priv.exec(context, "tail -n 300 $logPath 2>/dev/null")
+            } ?: return@withContext null
+            if (result.contains("EXIT_CODE:-1")) return@withContext null
+            val output = if (result.contains("EXIT_CODE:")) {
+                result.substringBeforeLast("EXIT_CODE:")
+            } else {
+                result
+            }
+            output.lines().filter { it.isNotBlank() }
+        }
+
+    suspend fun fetchDetachedLogLinesSince(
+        context: Context,
+        logPath: String,
+        alreadySeen: Int
+    ): Pair<Int, List<String>>? = withContext(Dispatchers.IO) {
+        val all = fetchDetachedLogLines(context, logPath) ?: return@withContext null
+        val from = alreadySeen.coerceIn(0, all.size)
+        all.size to all.subList(from, all.size)
+    }
+
+    suspend fun readDetachedLogText(context: Context, logPath: String = currentLogPath): String {
+        return try {
+            val result = withTimeoutOrNull(5_000) {
+                Priv.exec(context, "tail -n 300 $logPath 2>/dev/null")
+            } ?: return ""
+            if (result.contains("EXIT_CODE:-1")) "" else {
+                if (result.contains("EXIT_CODE:")) {
+                    result.substringBeforeLast("EXIT_CODE:").trim()
+                } else {
+                    result.trim()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Volatile
+    var currentLogPath: String = "/data/local/tmp/realroot_fake.log"
+        private set
+
+    fun streamCommand(sessionId: String, command: String): Flow<StreamEvent> = channelFlow {
+        if (!ensureUserService()) {
+            send(StreamEvent.Failed("Shizuku UserService is not bound."))
+            return@channelFlow
+        }
+        val service = ShizukuManager.userService
+        if (service == null) {
+            send(StreamEvent.Failed("Shizuku UserService is not bound."))
+            return@channelFlow
+        }
+        val started = runCatching { service.startProcess(sessionId, command) }
+            .onFailure { ShizukuManager.clearStaleUserService() }
+            .getOrDefault(false)
+        if (!started) {
+            send(StreamEvent.Failed("Failed to start shell process."))
+            return@channelFlow
+        }
+        try {
+        while (true) {
+            val chunk = runCatching { service.readProcessOutput(sessionId) }.getOrDefault("")
+            if (chunk.isNotEmpty()) {
+                chunk.lines().forEach { line -> if (line.isNotBlank()) send(StreamEvent.Line(line)) }
+            }
+            val running = runCatching { service.isProcessRunning(sessionId) }.getOrDefault(false)
+            if (!running) {
+                val tail = runCatching { service.readProcessOutput(sessionId) }.getOrDefault("")
+                if (tail.isNotEmpty()) {
+                    tail.lines().forEach { line -> if (line.isNotBlank()) send(StreamEvent.Line(line)) }
+                }
+                val exitCode = runCatching { service.getProcessExitCode(sessionId) }.getOrDefault(-1)
+                send(StreamEvent.Finished(exitCode))
+                return@channelFlow
+            }
+            delay(STREAM_POLL_INTERVAL_MS)
+        }
+        } catch (e: CancellationException) {
+            runCatching { service.killProcess(sessionId) }
+            throw e
+        }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun killSession(sessionId: String) = withContext(Dispatchers.IO) {
+        val service = ShizukuManager.userService ?: return@withContext
+        runCatching { service.killProcess(sessionId) }
+            .onFailure { Log.e(TAG, "Failed to kill session $sessionId", it) }
+    }
+
     private suspend fun ProducerScope<String>.executeCommand(
         context: Context,
         command: String,
         logLabel: String = "EXEC"
     ): Int {
         send("[$logLabel] $command")
-
         return try {
             val result = Priv.exec(context, command)
-
             val output = if (result.contains("EXIT_CODE:")) {
                 result.substringBeforeLast("EXIT_CODE:")
             } else {
                 result
             }
-
             val exitCode = if (result.contains("EXIT_CODE:")) {
                 result.substringAfterLast("EXIT_CODE:").trim().toIntOrNull() ?: -1
             } else -1
-
-            output.lines().forEach { line ->
-                if (line.isNotBlank()) send("[STDOUT/STDERR] $line")
-            }
-
+            output.lines().forEach { line -> if (line.isNotBlank()) send("[STDOUT/STDERR] $line") }
             send("[PROCESS ENDED] Exit code: $exitCode")
             exitCode
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             send("[ERROR] ${e.message}")
             -1
         }
     }
 
-    /**
-     * Detects the kernel, deploys the matching asset, and prints the
-     * selection so it is visible in the on-screen log.
-     */
-    private suspend fun ProducerScope<String>.prepare(
-        context: Context
-    ): BinaryDeployer.KernelSelection? {
+    private suspend fun ProducerScope<String>.prepare(context: Context): BinaryDeployer.KernelSelection? {
         send("[PREPARE] Detecting kernel version via Shizuku...")
         return when (val result = BinaryDeployer.prepareBinary(context)) {
             is BinaryDeployer.PrepareResult.Success -> {
@@ -85,8 +228,11 @@ object ShellExecutionManager {
                 send("[PREPARE] Kernel: ${selection.kernelRelease}")
                 send("[PREPARE] Profile: ${selection.profileLabel}")
                 send(
-                    "[PREPARE] Deployed assets/${selection.assetName} -> " +
-                        "${selection.destPath} (chmod 755)"
+                    "[PREPARE] " + if (result.deployed) {
+                        "Deployed assets/${selection.assetName} -> ${selection.destPath} (checksum verified)"
+                    } else {
+                        "Binary unchanged at ${selection.destPath} (checksum verified)"
+                    }
                 )
                 selection
             }
@@ -97,33 +243,19 @@ object ShellExecutionManager {
         }
     }
 
-    /**
-     * Prepare Action:
-     * Detects the kernel, deploys the matching binary, then runs `<binary> target`.
-     * Streams stdout/stderr and status logs.
-     */
     fun prepareBinaryAndRunTarget(context: Context): Flow<String> = channelFlow {
-        if (Priv.pick(context) == null) {
-            send("[ERROR] No privileged backend (start the Shizuku server and grant RealRoot permission).")
+        if (!Priv.isShellReady(context)) {
+            send("[ERROR] No working Shizuku shell backend.")
             return@channelFlow
         }
-
         val selection = prepare(context) ?: return@channelFlow
-        executeCommand(context, targetCommand(selection.destPath), logLabel = "TARGET EXEC")
+        executeCommand(context, "${selection.destPath} target", logLabel = "TARGET EXEC")
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Start Action:
-     * Detects the kernel, deploys the matching binary, and runs `<binary> fake`.
-     * - If [isDetached] is true: runs via `nohup ... &` in the background.
-     * - If [isDetached] is false: runs directly attached so live stdout/stderr streams to the terminal console!
-     */
-    /**
-     * [knownBase]/[knownSlide] are hex strings ("0x…") persisted from a
-     * previous successful run in the same kernel boot. The KASLR slide and
-     * direct-map base don't change within a boot, so supplying them lets
-     * the binary skip trace calibration, which fails on re-runs once the
-     * timer slab cache is warm.
+     * Compatibility path for the diagnostics screen. RootController uses
+     * [launchDetachedFake] plus incremental polling instead of this older
+     * blocking launcher.
      */
     fun runStartFake(
         context: Context,
@@ -131,83 +263,57 @@ object ShellExecutionManager {
         knownBase: String? = null,
         knownSlide: String? = null
     ): Flow<String> = channelFlow {
-        if (Priv.pick(context) == null) {
-            send("[ERROR] No privileged backend (start the Shizuku server and grant RealRoot permission).")
+        if (!Priv.isShellReady(context)) {
+            send("[ERROR] No working Shizuku shell backend.")
+            return@channelFlow
+        }
+        val selection = prepare(context) ?: return@channelFlow
+        if (!isDetached) {
+            val envPrefix = buildString {
+                if (!knownBase.isNullOrBlank()) append("FPS_KNOWN_BASE=$knownBase ")
+                if (!knownSlide.isNullOrBlank()) append("FPS_KNOWN_SLIDE=$knownSlide ")
+            }
+            send("[ATTACHED EXEC] Running ${selection.destPath} fake live...")
+            streamCommand("diag-fake", "${envPrefix}${selection.destPath} fake").collect { event ->
+                when (event) {
+                    is StreamEvent.Line -> send(event.text)
+                    is StreamEvent.Failed -> send("[ERROR] ${event.message}")
+                    is StreamEvent.Finished -> send("[PROCESS ENDED] Exit code: ${event.exitCode}")
+                }
+            }
             return@channelFlow
         }
 
-        val envPrefix = buildString {
-            if (!knownBase.isNullOrBlank()) append("FPS_KNOWN_BASE=$knownBase ")
-            if (!knownSlide.isNullOrBlank()) append("FPS_KNOWN_SLIDE=$knownSlide ")
+        val runId = System.currentTimeMillis().toString()
+        val launched = launchDetachedFake(context, selection.destPath, runId, knownBase, knownSlide)
+        if (launched.isFailure) {
+            send("[ERROR] ${launched.exceptionOrNull()?.message ?: "Detached launch failed"}")
+            return@channelFlow
         }
+        val logPath = launched.getOrThrow()
+        currentLogPath = logPath
+        send("[DETACHED LAUNCHED] Exploit running in background ($logPath).")
+        delay(500)
+        readLogFileInternal(context, logPath, this)
+    }.flowOn(Dispatchers.IO)
 
-        val selection = prepare(context) ?: return@channelFlow
-        // Drop any stale log from a previous boot/run so verification
-        // cannot false-positive on an old KSU_LOADED marker.
-        executeCommand(context, "rm -f /data/local/tmp/realroot_fake.log", logLabel = "PREP")
-        if (isDetached) {
-            try {
-                val exitCode = executeCommand(
-                    context,
-                    fakeDetachedCommand(selection.destPath, envPrefix),
-                    logLabel = "EXEC DETACHED"
-                )
-                send(
-                    "[DETACHED LAUNCHED] Shell exited with code $exitCode. " +
-                        "Detached process running in background (/data/local/tmp/realroot_fake.log)."
-                )
-                delay(500)
-                readLogFileInternal(context, this)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error executing start fake detached command", e)
-                send("[ERROR] Exception: ${e.message}")
-            }
+    fun runStartFakeDetached(context: Context): Flow<String> =
+        runStartFake(context, isDetached = true)
+
+    fun readDetachedLog(context: Context, logPath: String = currentLogPath): Flow<String> = channelFlow {
+        val target = if (logPath == "/data/local/tmp/realroot_fake.log") {
+            listDetachedLogPaths(context).firstOrNull() ?: logPath
         } else {
-            send("[ATTACHED EXEC] Running ${selection.destPath} fake live...")
-            executeCommand(context, singleCommand(selection.destPath, "fake", envPrefix), logLabel = "FAKE EXEC")
+            logPath
         }
+        readLogFileInternal(context, target, this)
     }.flowOn(Dispatchers.IO)
 
-    /**
-     * Legacy helper kept for backward compatibility.
-     */
-    fun runStartFakeDetached(context: Context): Flow<String> = runStartFake(context, isDetached = true)
-
-    /**
-     * Reads and streams the current contents of `/data/local/tmp/realroot_fake.log`.
-     */
-    fun readDetachedLog(context: Context): Flow<String> = channelFlow {
-        readLogFileInternal(context, this)
-    }.flowOn(Dispatchers.IO)
-
-    /** Raw contents of the detached fake log ("" when unavailable). */
-    suspend fun readDetachedLogText(context: Context): String {
-        return try {
-            val result = Priv.exec(context, "cat /data/local/tmp/realroot_fake.log")
-            if (result.contains("EXIT_CODE:")) {
-                result.substringBeforeLast("EXIT_CODE:").trim()
-            } else {
-                result.trim()
-            }
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    /**
-     * True when `su -c id` through the privileged backend reports uid 0.
-     *
-     * Bounded two ways so a slow or hung su during ksud init can never
-     * wedge the caller (or the UserService binder thread parked in
-     * waitFor): shell-side `timeout 4` where toybox provides it, plus a
-     * coroutine timeout as backstop. Falls back to a plain `su -c id`
-     * when the timeout wrapper is unavailable.
-     */
     suspend fun checkSuWorks(context: Context): Boolean {
+        if (Priv.pick(context) == null) return false
         return try {
             val bounded = withTimeoutOrNull(6_000) {
-                Priv.exec(context, "timeout 4 su -c id 2>/dev/null")
-                    .contains("uid=0(")
+                Priv.exec(context, "timeout 4 su -c id 2>/dev/null").contains("uid=0(")
             }
             if (bounded == true) return true
             withTimeoutOrNull(6_000) {
@@ -215,16 +321,11 @@ object ShellExecutionManager {
             } ?: false
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
 
-    /**
-     * Polls [checkSuWorks] until it passes or [timeoutMs] elapses.
-     * [onAttempt] fires after each failed attempt (attempt is 1-based)
-     * so callers can log progress without spamming the log tab.
-     */
     suspend fun awaitSuWorks(
         context: Context,
         timeoutMs: Long = 120_000,
@@ -243,10 +344,48 @@ object ShellExecutionManager {
         }
     }
 
-    private suspend fun readLogFileInternal(context: Context, scope: ProducerScope<String>) {
+    suspend fun findRunningDetachedExploit(context: Context): String? {
+        if (Priv.pick(context) == null) return null
+        val result = withTimeoutOrNull(5_000) {
+            Priv.exec(context, "pgrep -f '^/data/local/tmp/realroot fake$' 2>/dev/null | head -1")
+        } ?: return null
+        return result.lineSequence().map { it.trim() }.firstOrNull { it.matches(Regex("[0-9]+")) }
+    }
+
+    suspend fun detachedLogPathForPid(context: Context, pid: String): String? {
+        if (Priv.pick(context) == null) return null
+        val result = withTimeoutOrNull(5_000) {
+            Priv.exec(context, "grep -l '^=== start pid=$pid ' /data/local/tmp/realroot_fake*.log 2>/dev/null | head -1")
+        } ?: return null
+        return result.lineSequence().map { it.trim() }
+            .firstOrNull { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
+    }
+
+    suspend fun listDetachedLogPaths(context: Context): List<String> {
+        if (Priv.pick(context) == null) return emptyList()
+        val result = withTimeoutOrNull(5_000) {
+            Priv.exec(context, "ls -t /data/local/tmp/realroot_fake*.log 2>/dev/null")
+        } ?: return emptyList()
+        return result.lineSequence().map { it.trim() }
+            .filter { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
+            .toList()
+    }
+
+    suspend fun detachedExploitPidStillRunning(context: Context, pid: String): Boolean {
+        if (Priv.pick(context) == null) return false
+        return withTimeoutOrNull(5_000) {
+            Priv.exec(context, "kill -0 $pid 2>/dev/null")
+        }?.contains("EXIT_CODE:0") ?: false
+    }
+
+    private suspend fun readLogFileInternal(
+        context: Context,
+        logPath: String,
+        scope: ProducerScope<String>
+    ) {
         try {
-            scope.send("[LOG READ] Fetching /data/local/tmp/realroot_fake.log...")
-            val result = Priv.exec(context, "cat /data/local/tmp/realroot_fake.log")
+            scope.send("[LOG READ] Fetching $logPath...")
+            val result = Priv.exec(context, "cat $logPath 2>/dev/null")
             val output = if (result.contains("EXIT_CODE:")) {
                 result.substringBeforeLast("EXIT_CODE:")
             } else {
@@ -254,34 +393,29 @@ object ShellExecutionManager {
             }
             val lines = output.lines().filter { it.isNotBlank() }
             if (lines.isEmpty()) {
-                scope.send("[LOG READ] File /data/local/tmp/realroot_fake.log is empty or not created yet.")
+                scope.send("[LOG READ] File $logPath is empty or not created yet.")
             } else {
-                lines.forEach { line ->
-                    scope.send("[BG LOG] $line")
-                }
+                lines.forEach { line -> scope.send("[BG LOG] $line") }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             scope.send("[ERROR] Failed to read log file: ${e.message}")
         }
     }
 
-    /**
-     * Runs `<selected binary> <arg>` via the Shizuku shell process.
-     * Supports "target", "probe", "fake", etc.
-     */
     fun runSingleCommand(context: Context, arg: String): Flow<String> = channelFlow {
-        if (Priv.pick(context) == null) {
-            send("[ERROR] No privileged backend (start the Shizuku server and grant RealRoot permission).")
+        if (!Priv.isShellReady(context)) {
+            send("[ERROR] No working Shizuku shell backend.")
             return@channelFlow
         }
-
         val selection = prepare(context) ?: return@channelFlow
-        val command = singleCommand(selection.destPath, arg)
-        try {
-            executeCommand(context, command, logLabel = "SINGLE EXEC")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error executing single command: $command", e)
-            send("[ERROR] Exception: ${e.message}")
+        streamCommand("diag-$arg", "${selection.destPath} $arg").collect { event ->
+            when (event) {
+                is StreamEvent.Line -> send(event.text)
+                is StreamEvent.Failed -> send("[ERROR] ${event.message}")
+                is StreamEvent.Finished -> send("[PROCESS ENDED] Exit code: ${event.exitCode}")
+            }
         }
     }.flowOn(Dispatchers.IO)
 }

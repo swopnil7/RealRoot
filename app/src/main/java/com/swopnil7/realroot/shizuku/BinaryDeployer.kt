@@ -5,6 +5,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 /**
  * Deploys the exploit binary for the running kernel.
@@ -19,7 +20,11 @@ import kotlinx.coroutines.withContext
  *              P3 Pro build 1310 (RMX5032), Linux 6.1.157-android14-11-o-ga6a5f9ef684f
  *              P4 build 1300 (RMX5110, Android 16), Linux 6.1.157-android14-11-o-g27a80b5f4580
  *              P3 build 1310 (RMX5070), Linux 6.1.157-android14-11-o-g8efbdb60faf9
+ *              P3 1701 (RMX5070, Android 17), Linux 6.1.157-android14-11-o-g459d796344bf (boot.img-derived)
  *              P3 Ultra build 1310 (Android 16), Linux 6.1.157-android14-11-o-gb2e0d6cd47c6
+ *              P3 Ultra 1702 (RMX5030, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (survey-measured, tentative)
+ *              GT7 (RMX5061, Android 16), Linux 6.1.157-android14-11-o-g78d995d4a8ab
+ *              GT7 1702 (RMX5061, Android 17), Linux 6.1.172-android14-11-o-gda8dce8b8555 (boot.img-derived)
  *
  * The kernel release is read with `uname -r` through the Shizuku user
  * service. The binary itself also auto-selects its profile from `uname -r`,
@@ -40,6 +45,10 @@ object BinaryDeployer {
     private const val KERNEL_P4_1300_TAG = "6.1.157-android14-11-o-g27a80b5f4580"
     private const val KERNEL_P3_1310_TAG = "6.1.157-android14-11-o-g8efbdb60faf9"
     private const val KERNEL_P3ULTRA_TAG = "6.1.157-android14-11-o-gb2e0d6cd47c6"
+    private const val KERNEL_GT7_A16_TAG = "6.1.157-android14-11-o-g78d995d4a8ab"
+    private const val KERNEL_P3ULTRA_1702_TAG = "6.1.172-android14-11-o-gf87ad508a2ff"
+    private const val KERNEL_P3_1701_TAG = "6.1.157-android14-11-o-g459d796344bf"
+    private const val KERNEL_GT7_1702_TAG = "6.1.172-android14-11-o-gda8dce8b8555"
 
     data class KernelSelection(
         val kernelRelease: String,
@@ -54,9 +63,17 @@ object BinaryDeployer {
     }
 
     sealed class PrepareResult {
-        data class Success(val selection: KernelSelection) : PrepareResult()
+        data class Success(val selection: KernelSelection, val deployed: Boolean = true) : PrepareResult()
         data class Error(val message: String, val cause: Throwable? = null) : PrepareResult()
     }
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    fun expectedChecksum(context: Context, selection: KernelSelection): String? = runCatching {
+        sha256Hex(context.assets.open(selection.assetName).use { it.readBytes() })
+    }.getOrNull()
 
     /** Last selection made by [selectBinaryForDevice], for UI display. */
     @Volatile
@@ -107,6 +124,10 @@ object BinaryDeployer {
             release.contains(KERNEL_P4_1300_TAG) -> "p4-1300"
             release.contains(KERNEL_P3_1310_TAG) -> "p3-1310"
             release.contains(KERNEL_P3ULTRA_TAG) -> "p3ultra-1310"
+            release.contains(KERNEL_GT7_A16_TAG) -> "gt7-a16"
+            release.contains(KERNEL_P3ULTRA_1702_TAG) -> "p3ultra-1702"
+            release.contains(KERNEL_P3_1701_TAG) -> "p3-1701"
+            release.contains(KERNEL_GT7_1702_TAG) -> "gt7-1702"
             release.contains(KERNEL_1310_TAG) && isP3Pro -> "p3pro-1300"
             release.contains(KERNEL_1320_TAG) -> "gt6t-1320"
             release.contains(KERNEL_1310_TAG) -> "gt6t-1310"
@@ -147,17 +168,28 @@ object BinaryDeployer {
 
         try {
             val bytes = context.assets.open(selection.assetName).use { it.readBytes() }
+            val checksum = sha256Hex(bytes)
             Log.d(TAG, "Read asset ${selection.assetName} (${bytes.size} bytes)")
 
-            val success = Priv.writeFile(context, bytes, selection.destPath)
-            if (!success) {
+            if (isBinaryDeployed(context, selection.destPath, checksum)) {
+                Log.i(TAG, "Binary already deployed and unchanged: ${selection.destPath}")
+                return@withContext PrepareResult.Success(selection, deployed = false)
+            }
+
+            val success = Priv.replaceFile(context, bytes, selection.destPath)
+            if (!success || !isBinaryDeployed(context, selection.destPath, checksum)) {
                 return@withContext PrepareResult.Error(
-                    "Failed to write ${selection.assetName} to ${selection.destPath} via the privileged backend."
+                    "Failed to write and verify ${selection.assetName} at ${selection.destPath}."
                 )
             }
 
+            context.getSharedPreferences("realroot_binary", Context.MODE_PRIVATE).edit()
+                .putString("checksum", checksum)
+                .putString("path", selection.destPath)
+                .putString("asset", selection.assetName)
+                .apply()
             Log.i(TAG, "Deployed ${selection.assetName} -> ${selection.destPath}")
-            PrepareResult.Success(selection)
+            PrepareResult.Success(selection, deployed = true)
         } catch (e: Exception) {
             Log.e(TAG, "Deployment of ${selection.assetName} failed", e)
             PrepareResult.Error("Exception deploying ${selection.assetName}: ${e.message}", e)
@@ -171,19 +203,38 @@ object BinaryDeployer {
             is PrepareResult.Error -> DeploymentResult.Error(result.message, result.cause)
         }
 
-    /** Checks whether [path] exists and is executable via Shizuku shell. */
-    suspend fun isBinaryDeployed(context: Context, path: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isBinaryDeployed(context: Context, path: String): Boolean =
+        isBinaryDeployed(context, path, null)
+
+    /** Checks existence, executability, and (when supplied) SHA-256. */
+    suspend fun isBinaryDeployed(
+        context: Context,
+        path: String,
+        expectedChecksum: String?
+    ): Boolean = withContext(Dispatchers.IO) {
         if (ensureBackend(context) == null) return@withContext false
         try {
-            val result = Priv.exec(context, "test -x $path")
-            val exitCode = if (result.contains("EXIT_CODE:")) {
-                result.substringAfterLast("EXIT_CODE:").trim().toIntOrNull() ?: -1
-            } else -1
-            exitCode == 0
+            if (!Priv.exec(context, "test -x $path").contains("EXIT_CODE:0")) return@withContext false
+            if (expectedChecksum.isNullOrBlank()) {
+                val prefs = context.getSharedPreferences("realroot_binary", Context.MODE_PRIVATE)
+                if (prefs.getString("path", null) != path) return@withContext false
+                val stored = prefs.getString("checksum", null)
+                if (stored.isNullOrBlank()) return@withContext false
+                return@withContext checksumMatches(context, path, stored)
+            }
+            checksumMatches(context, path, expectedChecksum)
         } catch (e: Exception) {
             Log.e(TAG, "Error checking $path", e)
             false
         }
+    }
+
+    private suspend fun checksumMatches(context: Context, path: String, expected: String): Boolean {
+        val result = Priv.exec(context, "sha256sum $path 2>/dev/null")
+        val actual = result.lineSequence()
+            .map { it.substringBefore(' ').trim().lowercase() }
+            .firstOrNull { it.matches(Regex("[0-9a-f]{64}")) }
+        return actual == expected.lowercase()
     }
 
     /** Checks whether the binary selected for this kernel is deployed. */
