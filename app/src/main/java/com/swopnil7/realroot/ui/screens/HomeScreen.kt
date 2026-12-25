@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Warning
@@ -27,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -86,20 +91,21 @@ fun HomeScreen(
     onOneTapRoot: () -> Unit,
     onSelectManager: (ManagerKind) -> Unit,
     onTurnOffRoot: () -> Unit,
-    onOpenShizuku: () -> Unit,
     onSetAutoRoot: (Boolean) -> Unit,
-    onSetDetachedMode: (Boolean) -> Unit,
-    onOpenLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isReady = uiState.backendReady
     val unsupported = uiState.selectedProfile.startsWith("unknown")
 
+    val serverUp = uiState.shizukuPermissionState != ShizukuPermissionStatus.NOT_AVAILABLE
+    val permissionGranted = uiState.shizukuPermissionState == ShizukuPermissionStatus.GRANTED
+    val needsPermission = serverUp && !permissionGranted && !isReady
+
     val (toneContainer, toneContent, statusIcon) = when {
         isReady ->
             Triple(MaterialTheme.colorScheme.secondaryContainer,
                 MaterialTheme.colorScheme.onSecondaryContainer, Icons.Rounded.Check)
-        uiState.shizukuPermissionState == ShizukuPermissionStatus.DENIED ->
+        needsPermission ->
             Triple(MaterialTheme.colorScheme.errorContainer,
                 MaterialTheme.colorScheme.onErrorContainer, Icons.Rounded.Warning)
         else ->
@@ -109,13 +115,13 @@ fun HomeScreen(
     val statusTitle = when {
         isReady -> "Shizuku ready"
         !uiState.shizukuInstalled -> "Shizuku not installed"
-        uiState.shizukuPermissionState == ShizukuPermissionStatus.DENIED -> "Permission needed"
+        needsPermission -> "Permission needed"
         else -> "Shizuku server stopped"
     }
     val statusSubtitle = when {
         isReady -> "Shizuku server is running"
         !uiState.shizukuInstalled -> "Install Shizuku to provide the privileged shell backend."
-        uiState.shizukuPermissionState == ShizukuPermissionStatus.DENIED -> "Grant RealRoot permission in Shizuku."
+        needsPermission -> "Grant RealRoot permission in Shizuku."
         else -> "Start the Shizuku server, then grant RealRoot permission"
     }
     // Details row is the group's bottom row when no actions row follows it.
@@ -150,6 +156,13 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        IconButton(onClick = onRefreshStatus) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh status",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Surface(shape = detailShape, color = CardColor) {
@@ -171,38 +184,30 @@ fun HomeScreen(
                 }
                 if (!isReady) {
                     Surface(shape = GroupBottomShape, color = CardColor) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        val primaryLabel = when {
+                            !uiState.shizukuInstalled -> "Get Shizuku"
+                            needsPermission -> "Grant permission"
+                            else -> "Open Shizuku"
+                        }
+                        FilledTonalButton(
+                            onClick = onRequestPermission,
+                            shape = ButtonShape,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).height(48.dp)
                         ) {
-                            FilledTonalButton(
-                                onClick = onRequestPermission,
-                                shape = ButtonShape,
-                                modifier = Modifier.weight(1f).height(44.dp)
-                            ) {
-                                Text(
-                                    text = if (uiState.shizukuPermissionState == ShizukuPermissionStatus.DENIED)
-                                        "Grant permission" else "Start Shizuku",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onOpenShizuku,
-                                shape = ButtonShape,
-                                modifier = Modifier.height(44.dp)
-                            ) {
-                                Text(
-                                    text = if (uiState.shizukuInstalled) "Open Shizuku" else "Get Shizuku",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onRefreshStatus,
-                                shape = ButtonShape,
-                                modifier = Modifier.height(44.dp)
-                            ) { Text("Refresh") }
+                            Icon(
+                                imageVector = if (needsPermission)
+                                    Icons.Rounded.PlayArrow
+                                else
+                                    Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = primaryLabel,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -480,7 +485,7 @@ fun HomeScreen(
         item {
             SectionHeader(title = "Options")
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(shape = GroupTopShape, color = CardColor) {
+                Surface(shape = GroupSingleShape, color = CardColor) {
                     ToggleRowContent(
                         icon = Icons.Rounded.PowerSettingsNew,
                         tone = MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer,
@@ -490,21 +495,11 @@ fun HomeScreen(
                         onCheckedChange = onSetAutoRoot
                     )
                 }
-                Surface(shape = GroupBottomShape, color = CardColor) {
-                    ToggleRowContent(
-                        icon = Icons.Rounded.Terminal,
-                        tone = MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer,
-                        title = "Detached mode",
-                        subtitle = "Run in the background, read the log afterwards. Recommended.",
-                        checked = uiState.isDetachedMode,
-                        onCheckedChange = onSetDetachedMode
-                    )
-                }
             }
             if (uiState.autoRootEnabled) {
                 val ctx = LocalContext.current
                 Text(
-                    text = "On ColorOS, also allow Auto-start for RealRoot and set Battery to “No restrictions”: otherwise the boot receiver may never run.",
+                    text = "On ColorOS, set Battery to “No restrictions” for RealRoot. Auto-root still needs Shizuku running after boot.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp)
@@ -524,11 +519,6 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(44.dp)
                 ) { Text("Open app settings") }
             }
-            FilledTonalButton(
-                onClick = onOpenLog,
-                shape = ButtonShape,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)
-            ) { Text("Open Log") }
         }
 
         // Warning (collapsed by default: tap to expand the safety notes)

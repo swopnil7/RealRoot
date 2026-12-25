@@ -249,8 +249,7 @@ private fun RealRootScaffold(
                         onOneTapRoot = onOneTapRoot,
                         onSelectManager = onSelectManager,
                         onTurnOffRoot = onTurnOffRoot,
-                        onSetAutoRoot = onSetAutoRoot,
-                        onOpenLog = { onSelectTab(AppDestination.LOG) }
+                        onSetAutoRoot = onSetAutoRoot
                     )
                     AppDestination.LOG -> LogScreen(
                         logs = uiState.logs,
