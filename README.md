@@ -12,11 +12,11 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 
 | Device | Kernel |
 |---|---|
-| Realme GT6T | `6.1.141-android14-11-o-gf61012bbfa24`<br>`6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-g81a959b30460`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
+| Realme GT6T (RMX3853) | `6.1.141-android14-11-o-gf61012bbfa24`<br>`6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-g81a959b30460`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
 | Realme GT6 (RMX3851) | `6.1.157-android14-11-o-gb97151f644be`<br>`6.1.157-android14-11-o-gfa18a61ca1b1` |
 | Realme P3 (RMX5070) | `6.1.157-android14-11-o-g8efbdb60faf9`<br>`6.1.157-android14-11-o-g459d796344bf` |
 | Realme P3 Pro (RMX5032) | `6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-ga6a5f9ef684f` |
-| Realme P3 Ultra | `6.1.157-android14-11-o-gb2e0d6cd47c6`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
+| Realme P3 Ultra (RMX5030) | `6.1.157-android14-11-o-gb2e0d6cd47c6`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
 | Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580` |
 | Realme GT7 (RMX5061) | `6.1.157-android14-11-o-g78d995d4a8ab`<br>`6.1.172-android14-11-o-gda8dce8b8555` |
 
@@ -52,7 +52,7 @@ Then:
 
 ## Download
 
-Development builds are on the [Releases page](../../releases) as `RealRoot.apk` (built by GitHub Actions from a `v*` tag), or build it yourself below.
+Release builds are on the [Releases page](../../releases) as `RealRoot.apk` (built by GitHub Actions from a `v*` tag), or build it yourself below.
 
 ---
 
