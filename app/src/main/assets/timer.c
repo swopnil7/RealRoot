@@ -2385,6 +2385,142 @@ static const struct target_profile profile_p3pro_1300 = {
     "RE6079",               /* device_match: RMX5032xx (P3 Pro) prefix */
 };
 
+/*
+ * Realme GT7 (RMX5061) Android 16 -
+ *   Linux 6.1.157-android14-11-o-g78d995d4a8ab, 4K pages.
+ *
+ * Derived with tools/derive_profile.py from /sdcard/boot.img (boot
+ * header v4, LZ4-legacy kernel) pulled from a GT7 on Realme UI 7.
+ * Same MediaTek GKI layout as profile_p4_1300 / profile_p3ultra_1310:
+ * every static matches those profiles exactly; only copy_process and
+ * the task-alloc site moved. Verified from the image's embedded
+ * IKCONFIG: VA_BITS=39, LSM order has integrity immediately before
+ * selinux (SELINUX_BLOB_OFF 0x8); cred_init creates the cred cache
+ * with size 0xb0 (slab class 0xc0). begin_new_exec calls
+ * posix_cpu_timers_exit at +0x6bc => pre-fix / vulnerable.
+ * Verify with target, then probe, then leak before the first fake.
+ */
+static const struct target_profile profile_gt7_a16 = {
+    "gt7-a16",
+    "6.1.157-android14-11-o-g78d995d4a8ab",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc00859c1dcULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x19c1dcULL,            /* timer_site_low21                        */
+    0xffffffc00a27d0a8ULL,  /* selinux_state_static                    */
+    0xffffffc00a02b2c8ULL,  /* panic_on_warn_static                    */
+    0x1cdd2cULL,            /* copy_process_low21                      */
+    0xffffffc00a050d40ULL,  /* root_user_static                        */
+    0xffffffc00a050ab0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a0525c8ULL,  /* init_ucounts_static                     */
+    0xffffffc00a052060ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffffffffffffULL,  /* linear_max (widened, VA_BITS=39)        */
+    0x1cde8cULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    NULL,                   /* device_match: any device                */
+};
+
+/*
+ * Realme P3 Ultra (RMX5030) build 17.0.1.201 -
+ *   Linux 6.1.172-android14-11-o-gf87ad508a2ff, 4K pages.
+ *
+ * Derived with tools/derive_profile.py from the stock boot.img
+ * (LZ4-legacy kernel). Survey low21s confirmed: timer 0x1b0548,
+ * task 0x1c3a04 => copy_process 0x1c38a4. The earlier tentative
+ * profile borrowed gt7-a16 statics and panicked on fake; every
+ * data static has moved in 6.1.172 (selinux 0xa28f350, panic
+ * 0xa03b0cc, root_user 0xa060b80). Verified from IKCONFIG:
+ * VA_BITS=39, integrity immediately before selinux. Pre-fix at
+ * begin_new_exec+0x69c. Probe/leak already passed on device;
+ * verify target/probe/leak again before fake with this build.
+ */
+static const struct target_profile profile_p3ultra_1702 = {
+    "p3ultra-1702",
+    "6.1.172-android14-11-o-gf87ad508a2ff",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc0085b0548ULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x1b0548ULL,            /* timer_site_low21                        */
+    0xffffffc00a28f350ULL,  /* selinux_state_static                    */
+    0xffffffc00a03b0ccULL,  /* panic_on_warn_static                    */
+    0x1c38a4ULL,            /* copy_process_low21                      */
+    0xffffffc00a060b80ULL,  /* root_user_static                        */
+    0xffffffc00a0608f0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a062408ULL,  /* init_ucounts_static                     */
+    0xffffffc00a061ea0ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffffffffffffULL,  /* linear_max (widened, VA_BITS=39)        */
+    0x1c3a04ULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    NULL,                   /* device_match: any device                */
+};
+
+/*
+ * Realme P3 (RMX5070) build 17.0.1.201 -
+ *   Linux 6.1.157-android14-11-o-g459d796344bf, 4K pages.
+ *
+ * Derived with tools/derive_profile.py from boot.img (header v4,
+ * uncompressed kernel) supplied for this build. Every static
+ * matches profile_gt6_1701 (same Snapdragon COS17 layout);
+ * timer site / copy_process / task site are this kernel's own
+ * values. Verified from the image's embedded IKCONFIG:
+ * VA_BITS=39, LSM order has integrity immediately before selinux
+ * (SELINUX_BLOB_OFF 0x8); cred_init creates the cred cache with
+ * size 0xb0 (slab class 0xc0). begin_new_exec calls
+ * posix_cpu_timers_exit at +0x5fc => pre-fix / vulnerable.
+ * Verify with target, then probe, then leak before fake.
+ */
+static const struct target_profile profile_p3_1701 = {
+    "p3-1701",
+    "6.1.157-android14-11-o-g459d796344bf",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc00844bcacULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x04bcacULL,            /* timer_site_low21                        */
+    0xffffffc00a29bda0ULL,  /* selinux_state_static                    */
+    0xffffffc00a04b2c8ULL,  /* panic_on_warn_static                    */
+    0x1ec554ULL,            /* copy_process_low21                      */
+    0xffffffc00a070d40ULL,  /* root_user_static                        */
+    0xffffffc00a070ab0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a0725c8ULL,  /* init_ucounts_static                     */
+    0xffffffc00a072060ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffc000000000ULL,  /* linear_max                              */
+    0x1ec6b4ULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    NULL,                   /* device_match: any device                */
+};
+
+/*
+ * Realme GT7 (RMX5061) build 17.0.2.300 -
+ *   Linux 6.1.172-android14-11-o-gda8dce8b8555, 4K pages.
+ *
+ * Derived with tools/derive_profile.py from the stock boot.img
+ * (LZ4-legacy kernel). Statics match profile_p3ultra_1702
+ * (same 6.1.172 MediaTek GKI layout); timer site and
+ * copy_process/task sites are this kernel's own values.
+ * Verified from IKCONFIG: VA_BITS=39, integrity immediately
+ * before selinux. Pre-fix at begin_new_exec+0x69c.
+ * Verify with target, then probe, then leak before fake.
+ */
+static const struct target_profile profile_gt7_1702 = {
+    "gt7-1702",
+    "6.1.172-android14-11-o-gda8dce8b8555",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc0085b0d48ULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x1b0d48ULL,            /* timer_site_low21                        */
+    0xffffffc00a28f350ULL,  /* selinux_state_static                    */
+    0xffffffc00a03b0ccULL,  /* panic_on_warn_static                    */
+    0x1c3cdcULL,            /* copy_process_low21                      */
+    0xffffffc00a060b80ULL,  /* root_user_static                        */
+    0xffffffc00a0608f0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a062408ULL,  /* init_ucounts_static                     */
+    0xffffffc00a061ea0ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffffffffffffULL,  /* linear_max (widened, VA_BITS=39)        */
+    0x1c3e3cULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    NULL,                   /* device_match: any device                */
+};
+
 static const struct target_profile *const g_profiles[] = {
     &profile_p3pro_1300,
     &profile_gt6t_1200,
@@ -2396,6 +2532,10 @@ static const struct target_profile *const g_profiles[] = {
     &profile_p3pro_1310,
     &profile_p3ultra_1310,
     &profile_p4_1300,
+    &profile_gt7_a16,
+    &profile_p3ultra_1702,
+    &profile_p3_1701,
+    &profile_gt7_1702,
 };
 
 #define NPROFILES (sizeof(g_profiles) / sizeof(g_profiles[0]))
