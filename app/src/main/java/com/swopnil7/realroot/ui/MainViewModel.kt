@@ -291,6 +291,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdates(manual: Boolean = true) {
         val current = _updateState.value
         if (current is UpdateCheckState.Checking || current is UpdateCheckState.Downloading) return
+        // Any cached APK is stale once we re-check (installed, dismissed
+        // in a previous process, or superseded) — wipe it up front.
+        if (current !is UpdateCheckState.Downloaded) {
+            updater.clearCachedUpdate()
+            downloadedUpdateFile = null
+        }
         viewModelScope.launch {
             _updateState.value = UpdateCheckState.Checking
             runCatching { updater.checkForUpdate(currentAppVersion()) }

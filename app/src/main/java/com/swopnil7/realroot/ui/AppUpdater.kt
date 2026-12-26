@@ -26,9 +26,10 @@ data class AvailableUpdate(
 
 /**
  * GitHub-release update flow, adapted from BirthMark's AppUpdater:
- * check latest (with notes + APK asset) → download to public
- * Download/RealRoot-update.apk → verify package → hand off to the
- * system installer through a FileProvider copy.
+ * check latest (with notes + APK asset) → download to app-private
+ * cacheDir/updates/RealRoot-update.apk → verify package → hand off
+ * to the system installer through FileProvider. The cached APK is
+ * wiped on every check, so it never lingers after install/dismiss.
  */
 class AppUpdater(private val context: Context) {
 
@@ -74,14 +75,21 @@ class AppUpdater(private val context: Context) {
             }
         }
 
+    private fun updateDir(): File =
+        File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
+
+    /** Wipe any cached update APK (called on every check and after install). */
+    fun clearCachedUpdate() {
+        runCatching { File(context.cacheDir, UPDATES_DIR).deleteRecursively() }
+        runCatching { File(context.filesDir, UPDATES_DIR).deleteRecursively() }
+    }
+
     suspend fun downloadApk(
         update: AvailableUpdate,
         onProgress: (Float?) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         onProgress(null)
-        val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        publicDir.mkdirs()
-        val destination = File(publicDir, PUBLIC_APK_NAME)
+        val destination = File(updateDir(), PUBLIC_APK_NAME)
         if (destination.exists()) destination.delete()
         val connection = (URL(update.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
@@ -118,14 +126,7 @@ class AppUpdater(private val context: Context) {
                 throw IOException("The downloaded file is not a RealRoot update")
             }
             onProgress(1f)
-            // Internal copy solely for the FileProvider installer hand-off;
-            // the user-visible artifact stays in Download/.
-            val internalDir = File(context.filesDir, UPDATES_DIR).apply { mkdirs() }
-            val internal = File(internalDir, PUBLIC_APK_NAME)
-            destination.inputStream().use { input ->
-                internal.outputStream().use { output -> input.copyTo(output) }
-            }
-            internal
+            destination
         } catch (error: Throwable) {
             destination.delete()
             throw error
@@ -154,7 +155,8 @@ class AppUpdater(private val context: Context) {
 
     fun deleteUpdateFiles(file: File?) {
         runCatching { file?.delete() }
-        runCatching { File(context.filesDir, UPDATES_DIR).deleteRecursively() }
+        clearCachedUpdate()
+        // Legacy public copy from older builds; remove if present.
         runCatching {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             File(downloads, PUBLIC_APK_NAME).delete()

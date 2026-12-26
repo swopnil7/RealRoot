@@ -439,9 +439,9 @@ private fun UpdatesPage(
             "v${updateState.update.versionName}" to "Downloading update…"
         is UpdateCheckState.Downloaded ->
             "v${updateState.update.versionName}" to if (updateState.installBlocked) {
-                "Downloaded to Download/RealRoot-update.apk. Allow installs to continue."
+                "Update downloaded. Allow installs to continue."
             } else {
-                "Downloaded to Download/RealRoot-update.apk."
+                "Update downloaded."
             }
         is UpdateCheckState.Failed ->
             "Unknown" to "Couldn't check or download: ${updateState.message}"

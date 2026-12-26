@@ -173,7 +173,7 @@ fun RealRootApp(
                         if (downloaded.installBlocked) {
                             "Tap Install, then allow installs for RealRoot in system settings."
                         } else {
-                            "Downloaded to Download/RealRoot-update.apk. Tap Install to update."
+                            "Tap Install to update."
                         }
                     )
                 },
