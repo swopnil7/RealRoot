@@ -4,7 +4,7 @@
 
 RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you root until you reboot. Nothing permanent is changed on the phone: reboot (or tap **Turn off root & reboot**) and root is gone.
 
-> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, P3, P3 Pro, P3 Ultra, P4, OPPO K13 and OPPO Reno14. More devices will be added over time.
+> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, GT 7 Pro, GT 7T, P3, P3 Pro, P3 Ultra, P4, OPPO K13, OPPO K13 Turbo, OPPO Reno13 and OPPO Reno14. More devices will be added over time.
 
 > **Use on a phone you own.** Root is temporary and nothing permanent is flashed. A failed run may reboot the phone once; auto-root won't keep retrying after an unfinished attempt.
 
@@ -17,10 +17,14 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 | Realme P3 (RMX5070) | `6.1.157-android14-11-o-g8efbdb60faf9`<br>`6.1.157-android14-11-o-g459d796344bf` |
 | Realme P3 Pro (RMX5032) | `6.1.157-android14-11-o-g00d81d97d759`<br>`6.1.157-android14-11-o-ga6a5f9ef684f` |
 | Realme P3 Ultra (RMX5030) | `6.1.157-android14-11-o-gb2e0d6cd47c6`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
-| Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580` |
+| Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580`<br>`6.1.157-android14-11-o-ga11e33d2fead` |
 | Realme GT7 (RMX5061) | `6.1.157-android14-11-o-g78d995d4a8ab`<br>`6.1.172-android14-11-o-gda8dce8b8555` |
 | OPPO K13 (CPH2729) | `6.1.157-android14-11-o-gfa18a61ca1b1` |
+| OPPO Reno13 5G (CPH2689) | `6.1.172-android14-11-o-gf87ad508a2ff` |
 | OPPO Reno14 5G (CPH2737) | `6.1.157-android14-11-o-gad1c2d96acb2` |
+| OPPO K13 Turbo (CPH2761) | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` |
+| Realme GT 7 Pro (RMX5011) | `6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k` |
+| Realme GT 7T (RMX5085) | `6.6.118-android15-8-g443a198f58bf-ab16467009-4k` |
 
 More devices will be added over time. If your exact kernel build is not supported, RealRoot will refuse to run rather than guess.
 
@@ -47,6 +51,7 @@ Then:
 ## Good to know
 
 - Root is **temporary by design**: it lives in RAM only until reboot. Nothing is flashed and the boot image is untouched.
+- **Appearance → Refresh rate** locks the app window to 60, 90 or 120 Hz while RealRoot is open (Android 12+). Changes apply immediately; unsupported rates fall back to Auto.
 - If a run reports **“base calibration failed”**, reboot before retrying.
 - Never force-kill the parked exploit process after a failed run; rebooting cleans it up.
 - A failed run may reboot the phone once. Because nothing permanent is flashed, rebooting returns it to stock Android.
@@ -90,13 +95,13 @@ A boot receiver starts a foreground watchdog service that waits for Shizuku (up 
 
 1. Get the stock `boot.img` (or full OTA) for the exact build: `payload.bin` → `payload_dumper --partitions boot` → `boot.img` → kernel at the boot header page offset (LZ4-legacy on MediaTek builds, uncompressed on Snapdragon builds seen so far).
 2. `tools/derive_profile.py <Image> <cache> <name> <uname -r>`: recovers kallsyms with vmlinux-to-elf, runs capstone assertions (timer site, cred size/offset, task-alloc site, pre-fix `posix_cpu_timers_exit`) and prints a ready `target_profile`.
-3. Verify derived assumptions from the image's embedded IKCONFIG (VA_BITS, LSM order for the SELinux blob offset) and `cred_init` (cred cache size), add the profile to `app/src/main/assets/timer.c` and `g_profiles`, map the label in `BinaryDeployer`, rebuild, and verify on device with target, probe and leak before fake.
+3. The script derives the BTF layout, slab sizes, SELinux cred blob offset from the image's LSM metadata, and the vulnerable `begin_new_exec` call ordering. Add the profile to `app/src/main/assets/timer.c` and `g_profiles`, map the label in `BinaryDeployer`, rebuild, and verify on device with target, probe and leak before fake.
 
 If derived addresses match an existing profile field-for-field, only the release string is new: runtime matching keys on `uname -r`.
 
 ### Building
 
-Requirements: JDK 17+, Android SDK 37, Gradle CLI (Android Studio optional). This project builds with AGP 9.3.1 / Kotlin 2.4.21 / Compose BOM 2026.09.00 (Material 3 Expressive).
+Requirements: JDK 21+, Android SDK 37, Gradle CLI (Android Studio optional). This project builds with AGP 9.3.1 / Kotlin 2.4.21 / Compose BOM 2026.09.00 (Material 3 Expressive).
 
 ```bash
 # App
@@ -109,7 +114,7 @@ $NDK/toolchains/llvm/prebuilt/<host>/bin/clang \
   app/src/main/assets/timer.c -o app/src/main/assets/realroot
 ```
 
-The release build type currently uses the debug signing config so builds install without extra setup. Replace it with your own keystore before distributing publicly. In CI, pushing a `v*` tag builds `RealRoot.apk` and attaches it to the GitHub release.
+Release builds use the shared signing key at `keystore/realroot.keystore` so local builds and GitHub release builds install as updates over each other. CI can override it with the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets. Pushing a `v*` tag builds `RealRoot.apk` in GitHub Actions and attaches it to the GitHub release; in-app updates use that same release asset.
 
 ### Project structure
 

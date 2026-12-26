@@ -2,12 +2,15 @@ package com.swopnil7.realroot
 
 import android.content.res.Configuration
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,7 +45,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,8 +73,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.swopnil7.realroot.ui.MainUiState
 import com.swopnil7.realroot.ui.MainViewModel
 import com.swopnil7.realroot.ui.ShizukuPermissionStatus
@@ -94,26 +100,22 @@ private enum class AppDestination(
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var mainViewModel: MainViewModel
+    private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val autoRoot = intent?.getBooleanExtra(EXTRA_AUTO_ROOT, false) == true
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                mainViewModel.refreshRateHz.collect(::applyRefreshRate)
+            }
+        }
         setContent {
-            val vm: MainViewModel = viewModel()
-            mainViewModel = vm
+            val vm = mainViewModel
             val themeMode by vm.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by vm.dynamicColor.collectAsStateWithLifecycle()
-            val refreshRateHz by vm.refreshRateHz.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
-            SideEffect {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val attrs = window.attributes
-                    attrs.preferredRefreshRate = refreshRateHz
-                    window.attributes = attrs
-                }
-            }
             RealRootTheme(
                 darkTheme = when (themeMode) {
                     ThemeMode.SYSTEM -> systemDark
@@ -127,14 +129,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyRefreshRate(hz: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val attrs = window.attributes
+        if (hz <= 0f) {
+            attrs.preferredRefreshRate = 0f
+            attrs.preferredDisplayModeId = 0
+            window.attributes = attrs
+            return
+        }
+
+        val display = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        val currentMode = display?.mode
+        val matchingMode = display?.supportedModes
+            ?.asSequence()
+            ?.filter { mode ->
+                currentMode == null ||
+                    (mode.physicalWidth == currentMode.physicalWidth &&
+                        mode.physicalHeight == currentMode.physicalHeight)
+            }
+            ?.filter { kotlin.math.abs(it.refreshRate - hz) <= 1f }
+            ?.minByOrNull { kotlin.math.abs(it.refreshRate - hz) }
+
+        if (matchingMode != null) {
+            attrs.preferredRefreshRate = matchingMode.refreshRate
+            attrs.preferredDisplayModeId = matchingMode.modeId
+        } else {
+            attrs.preferredRefreshRate = 0f
+            attrs.preferredDisplayModeId = 0
+        }
+        window.attributes = attrs
+    }
+
     override fun onResume() {
         super.onResume()
-        if (::mainViewModel.isInitialized) {
-            mainViewModel.updateShizukuPermissionState()
-            // A manager installed while RealRoot was running must show up
-            // without a process restart.
-            mainViewModel.refreshManagers()
-        }
+        mainViewModel.updateShizukuPermissionState()
+        // A manager installed while RealRoot was running must show up
+        // without a process restart.
+        mainViewModel.refreshManagers()
     }
 
     companion object {

@@ -19,12 +19,17 @@ import java.security.MessageDigest
  *              GT6 Android 17 build 17.0.1.200 (RMX3851), Linux 6.1.157-android14-11-o-gfa18a61ca1b1 (derived, survey cross-checked)
  *              P3 Pro build 1310 (RMX5032), Linux 6.1.157-android14-11-o-ga6a5f9ef684f
  *              P4 build 1300 (RMX5110, Android 16), Linux 6.1.157-android14-11-o-g27a80b5f4580
+ *              P4 1700 (RMX5110, Android 17), Linux 6.1.157-android14-11-o-ga11e33d2fead (boot.img-derived)
  *              P3 build 1310 (RMX5070), Linux 6.1.157-android14-11-o-g8efbdb60faf9
  *              P3 1701 (RMX5070, Android 17), Linux 6.1.157-android14-11-o-g459d796344bf (boot.img-derived)
  *              P3 Ultra build 1310 (Android 16), Linux 6.1.157-android14-11-o-gb2e0d6cd47c6
- *              P3 Ultra 1702 (RMX5030, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (survey-measured, tentative)
+ *              P3 Ultra 1702 (RMX5030, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (boot.img-derived)
  *              GT7 (RMX5061, Android 16), Linux 6.1.157-android14-11-o-g78d995d4a8ab
  *              GT7 1702 (RMX5061, Android 17), Linux 6.1.172-android14-11-o-gda8dce8b8555 (boot.img-derived)
+ *              OPPO Reno13 5G (CPH2689, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (boot.img-derived)
+ *              OPPO K13 Turbo (CPH2761, Android 17), Linux 6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k (boot.img-derived)
+ *              GT 7 Pro (RMX5011, Android 17), Linux 6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k (boot.img-derived)
+ *              GT 7T (RMX5085, Android 17), Linux 6.6.118-android15-8-g443a198f58bf-ab16467009-4k (boot.img-derived)
  *
  * The kernel release is read with `uname -r` through the Shizuku user
  * service. The binary itself also auto-selects its profile from `uname -r`,
@@ -45,6 +50,7 @@ object BinaryDeployer {
     private const val KERNEL_GT6_1701_TAG = "6.1.157-android14-11-o-gfa18a61ca1b1"
     private const val KERNEL_P3PRO_1310_TAG = "6.1.157-android14-11-o-ga6a5f9ef684f"
     private const val KERNEL_P4_1300_TAG = "6.1.157-android14-11-o-g27a80b5f4580"
+    private const val KERNEL_P4_1700_TAG = "6.1.157-android14-11-o-ga11e33d2fead"
     private const val KERNEL_P3_1310_TAG = "6.1.157-android14-11-o-g8efbdb60faf9"
     private const val KERNEL_P3ULTRA_TAG = "6.1.157-android14-11-o-gb2e0d6cd47c6"
     private const val KERNEL_GT7_A16_TAG = "6.1.157-android14-11-o-g78d995d4a8ab"
@@ -52,6 +58,9 @@ object BinaryDeployer {
     private const val KERNEL_P3_1701_TAG = "6.1.157-android14-11-o-g459d796344bf"
     private const val KERNEL_GT7_1702_TAG = "6.1.172-android14-11-o-gda8dce8b8555"
     private const val KERNEL_RENO14_TAG = "6.1.157-android14-11-o-gad1c2d96acb2"
+    private const val KERNEL_K13T_1701_TAG = "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
+    private const val KERNEL_GT7PRO_1701_TAG = "6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k"
+    private const val KERNEL_GT7T_1701_TAG = "6.6.118-android15-8-g443a198f58bf-ab16467009-4k"
 
     data class KernelSelection(
         val kernelRelease: String,
@@ -127,15 +136,21 @@ object BinaryDeployer {
         // alike; only the label differs, the addresses are the same.
         val isP3Pro = deviceModel()?.startsWith("RE6079") == true
         val isK13 = productModel()?.startsWith("CPH2729") == true
+        val isReno13 = productModel()?.startsWith("CPH2689") == true
         val profileLabel = when {
+            release.contains(KERNEL_K13T_1701_TAG) -> "k13t-1701"
+            release.contains(KERNEL_GT7PRO_1701_TAG) -> "gt7pro-1701"
+            release.contains(KERNEL_GT7T_1701_TAG) -> "gt7t-1701"
             release.contains(KERNEL_GT6_1310_TAG) -> "gt6-1310"
             release.contains(KERNEL_GT6_1701_TAG) && isK13 -> "k13-1701"
             release.contains(KERNEL_GT6_1701_TAG) -> "gt6-1701"
             release.contains(KERNEL_P3PRO_1310_TAG) -> "p3pro-1310"
             release.contains(KERNEL_P4_1300_TAG) -> "p4-1300"
+            release.contains(KERNEL_P4_1700_TAG) -> "p4-1700"
             release.contains(KERNEL_P3_1310_TAG) -> "p3-1310"
             release.contains(KERNEL_P3ULTRA_TAG) -> "p3ultra-1310"
             release.contains(KERNEL_GT7_A16_TAG) -> "gt7-a16"
+            release.contains(KERNEL_P3ULTRA_1702_TAG) && isReno13 -> "reno13-1701"
             release.contains(KERNEL_P3ULTRA_1702_TAG) -> "p3ultra-1702"
             release.contains(KERNEL_P3_1701_TAG) -> "p3-1701"
             release.contains(KERNEL_GT7_1702_TAG) -> "gt7-1702"

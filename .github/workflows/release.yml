@@ -69,6 +69,6 @@ jobs:
             - Package: `com.swopnil7.realroot`
             - Version: `${{ github.ref_name }}`
             - Min SDK: 29 / Target SDK: 35 (compileSdk 37)
-            - Supported devices: GT6T, GT6, GT7, P3, P3 Pro, P3 Ultra and P4 (matched by exact kernel build; see README)
+            - Supported devices: GT6T, GT6, GT7, GT 7 Pro, GT 7T, P3, P3 Pro, P3 Ultra, P4, OPPO K13, OPPO K13 Turbo, OPPO Reno13 and OPPO Reno14 (matched by exact kernel build; see README)
 
             See the [README](https://github.com/${{ github.repository }}#readme) for setup and usage.
