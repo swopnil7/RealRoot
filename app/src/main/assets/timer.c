@@ -2529,6 +2529,38 @@ static const struct target_profile profile_gt7_1702 = {
     NULL,                   /* device_match: any device                */
 };
 
+/*
+ * OPPO Reno14 5G (CPH2737) ColorOS 17 -
+ *   Linux 6.1.157-android14-11-o-gad1c2d96acb2, 4K pages.
+ *
+ * Derived with tools/derive_profile.py from the stock boot.img
+ * (LZ4-legacy kernel). Same MediaTek GKI family as
+ * profile_p4_1300 / profile_gt7_a16; selinux_state differs,
+ * timer/copy/task sites are this kernel's own. Verified from
+ * IKCONFIG: VA_BITS=39, integrity immediately before selinux.
+ * Pre-fix at begin_new_exec+0x6ac. Verify with target, then
+ * probe, then leak before fake.
+ */
+static const struct target_profile profile_reno14_cos17 = {
+    "reno14-cos17",
+    "6.1.157-android14-11-o-gad1c2d96acb2",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc00859ab50ULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x19ab50ULL,            /* timer_site_low21                        */
+    0xffffffc00a27cf28ULL,  /* selinux_state_static                    */
+    0xffffffc00a02b2c8ULL,  /* panic_on_warn_static                    */
+    0x1cbf9cULL,            /* copy_process_low21                      */
+    0xffffffc00a050d40ULL,  /* root_user_static                        */
+    0xffffffc00a050ab0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a0525c8ULL,  /* init_ucounts_static                     */
+    0xffffffc00a052060ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffffffffffffULL,  /* linear_max (widened, VA_BITS=39)        */
+    0x1cc0fcULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    NULL,                   /* device_match: any device                */
+};
+
 static const struct target_profile *const g_profiles[] = {
     &profile_p3pro_1300,
     &profile_gt6t_1200,
@@ -2544,6 +2576,7 @@ static const struct target_profile *const g_profiles[] = {
     &profile_p3ultra_1702,
     &profile_p3_1701,
     &profile_gt7_1702,
+    &profile_reno14_cos17,
 };
 
 #define NPROFILES (sizeof(g_profiles) / sizeof(g_profiles[0]))

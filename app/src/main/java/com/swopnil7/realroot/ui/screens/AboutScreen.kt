@@ -750,7 +750,8 @@ private fun DevicesPage(onBack: () -> Unit) {
         "p3ultra-1702" to "6.1.172-android14-11-o-gf87ad508a2ff",
         "p4-1300" to "6.1.157-android14-11-o-g27a80b5f4580",
         "gt7-a16" to "6.1.157-android14-11-o-g78d995d4a8ab",
-        "gt7-1702" to "6.1.172-android14-11-o-gda8dce8b8555"
+        "gt7-1702" to "6.1.172-android14-11-o-gda8dce8b8555",
+        "reno14-cos17" to "6.1.157-android14-11-o-gad1c2d96acb2"
     )
     SubpageScaffold(title = "Supported devices", onBack = onBack) {
         item {

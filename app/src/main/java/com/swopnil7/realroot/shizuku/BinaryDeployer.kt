@@ -49,6 +49,7 @@ object BinaryDeployer {
     private const val KERNEL_P3ULTRA_1702_TAG = "6.1.172-android14-11-o-gf87ad508a2ff"
     private const val KERNEL_P3_1701_TAG = "6.1.157-android14-11-o-g459d796344bf"
     private const val KERNEL_GT7_1702_TAG = "6.1.172-android14-11-o-gda8dce8b8555"
+    private const val KERNEL_RENO14_TAG = "6.1.157-android14-11-o-gad1c2d96acb2"
 
     data class KernelSelection(
         val kernelRelease: String,
@@ -128,6 +129,7 @@ object BinaryDeployer {
             release.contains(KERNEL_P3ULTRA_1702_TAG) -> "p3ultra-1702"
             release.contains(KERNEL_P3_1701_TAG) -> "p3-1701"
             release.contains(KERNEL_GT7_1702_TAG) -> "gt7-1702"
+            release.contains(KERNEL_RENO14_TAG) -> "reno14-cos17"
             release.contains(KERNEL_1310_TAG) && isP3Pro -> "p3pro-1300"
             release.contains(KERNEL_1320_TAG) -> "gt6t-1320"
             release.contains(KERNEL_1310_TAG) -> "gt6t-1310"
