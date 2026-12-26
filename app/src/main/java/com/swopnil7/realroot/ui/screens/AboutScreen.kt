@@ -742,6 +742,7 @@ private fun DevicesPage(onBack: () -> Unit) {
         "gt6t-1320" to "6.1.157-android14-11-o-g81a959b30460",
         "gt6-1310" to "6.1.157-android14-11-o-gb97151f644be",
         "gt6-1701" to "6.1.157-android14-11-o-gfa18a61ca1b1",
+        "k13-1701" to "6.1.157-android14-11-o-gfa18a61ca1b1",
         "p3-1310" to "6.1.157-android14-11-o-g8efbdb60faf9",
         "p3-1701" to "6.1.157-android14-11-o-g459d796344bf",
         "p3pro-1300" to "6.1.157-android14-11-o-g00d81d97d759",

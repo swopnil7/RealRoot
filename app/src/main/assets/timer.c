@@ -2561,6 +2561,36 @@ static const struct target_profile profile_reno14_cos17 = {
     NULL,                   /* device_match: any device                */
 };
 
+/*
+ * OPPO K13 (CPH2729) build 17.0.1.200 -
+ *   Linux 6.1.157-android14-11-o-gfa18a61ca1b1, 4K pages.
+ *
+ * Same kernel image as profile_gt6_1701 (verified field-for-field
+ * by derivation from the K13 boot.img): every offset identical,
+ * only the label differs so the profile reads k13-1701 on K13
+ * hardware instead of gt6-1701. device_match pins it ahead of
+ * the generic gt6t/gt6 match for the same kernel string.
+ */
+static const struct target_profile profile_k13_1701 = {
+    "k13-1701",
+    "6.1.157-android14-11-o-gfa18a61ca1b1",
+    4096UL, 12, 1, 8192UL,
+    0xffffffc00844bc68ULL,  /* static_timer_site: do_timer_create+0xa8 */
+    0x04bc68ULL,            /* timer_site_low21                        */
+    0xffffffc00a29bda0ULL,  /* selinux_state_static                    */
+    0xffffffc00a04b2c8ULL,  /* panic_on_warn_static                    */
+    0x1ec5ccULL,            /* copy_process_low21                      */
+    0xffffffc00a070d40ULL,  /* root_user_static                        */
+    0xffffffc00a070ab0ULL,  /* init_user_ns_static                     */
+    0xffffffc00a0725c8ULL,  /* init_ucounts_static                     */
+    0xffffffc00a072060ULL,  /* init_groups_static                      */
+    0xffffff0000000000ULL,  /* linear_min                              */
+    0xffffffc000000000ULL,  /* linear_max                              */
+    0x1ec72cULL,            /* task_alloc_site_low21: copy_process+0x160 */
+    0x12c0ULL,              /* task_alloc_bytes (fallback only)        */
+    "CPH2729",              /* device_match: K13 ro.product.model prefix */
+};
+
 static const struct target_profile *const g_profiles[] = {
     &profile_p3pro_1300,
     &profile_gt6t_1200,
@@ -2577,6 +2607,7 @@ static const struct target_profile *const g_profiles[] = {
     &profile_p3_1701,
     &profile_gt7_1702,
     &profile_reno14_cos17,
+    &profile_k13_1701,
 };
 
 #define NPROFILES (sizeof(g_profiles) / sizeof(g_profiles[0]))
@@ -2597,16 +2628,54 @@ static void detect_target(void)
     if (__system_property_get("ro.product.device", dev) > 0 && dev[0])
         snprintf(g_device, sizeof(g_device), "%s", dev);
 
+    /* OPPO reports the CPH model in ro.product.model, not .device.
+     * Keep both so device_match pins work on either convention. */
+    {
+        char model[PROP_VALUE_MAX];
+
+        model[0] = '\0';
+        if (__system_property_get("ro.product.model", model) > 0 && model[0])
+        {
+            size_t dl = strlen(g_device), ml = strlen(model);
+
+            if (dl && ml && strncmp(g_device, model, dl < ml ? dl : ml) != 0)
+            {
+                /* different strings: append for the device log line */
+                if (dl + 1 + ml < sizeof(g_device))
+                {
+                    g_device[dl] = '/';
+                    strcpy(g_device + dl + 1, model);
+                }
+            }
+            else if (!dl)
+            {
+                snprintf(g_device, sizeof(g_device), "%s", model);
+            }
+        }
+    }
+
     /*
      * Two passes: a profile pinned to this device wins over a generic one
      * with the same kernel string (several phones share one GKI Image).
+     * The pin matches as a prefix of ro.product.device (RE6xxx style)
+     * or of ro.product.model (CPHxxxx style on OPPO), either of which
+     * may be present in g_device ("device/model").
      */
     for (i = 0; i < NPROFILES; i++)
     {
-        if (g_profiles[i]->device_match && g_device[0] &&
-            !strncmp(g_profiles[i]->device_match, g_device,
-                     strlen(g_profiles[i]->device_match)) &&
-            strstr(g_kernel, g_profiles[i]->kernel_match))
+        const char *pin = g_profiles[i]->device_match;
+        const char *slash;
+        int hit = 0;
+
+        if (!pin || !g_device[0] ||
+            !strstr(g_kernel, g_profiles[i]->kernel_match))
+            continue;
+        if (!strncmp(pin, g_device, strlen(pin)))
+            hit = 1;
+        slash = strchr(g_device, '/');
+        if (!hit && slash && !strncmp(pin, slash + 1, strlen(pin)))
+            hit = 1;
+        if (hit)
         {
             g_tgt = g_profiles[i];
             break;

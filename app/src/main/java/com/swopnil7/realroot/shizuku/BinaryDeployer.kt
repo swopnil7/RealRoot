@@ -89,6 +89,12 @@ object BinaryDeployer {
         p.inputStream.bufferedReader().use { it.readText().trim() }.ifBlank { null }
     }.getOrNull()
 
+    /** `ro.product.model` (CPHxxxx on OPPO), or null if unreadable. */
+    private fun productModel(): String? = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("/system/bin/getprop", "ro.product.model"))
+        p.inputStream.bufferedReader().use { it.readText().trim() }.ifBlank { null }
+    }.getOrNull()
+
     private fun parseCommandOutput(result: String): String {
         val body = if (result.contains("EXIT_CODE:")) {
             result.substringBeforeLast("EXIT_CODE:")
@@ -118,8 +124,10 @@ object BinaryDeployer {
         // The .1300 build (KERNEL_1310_TAG) ships on GT6T, GT6 and P3 Pro
         // alike; only the label differs, the addresses are the same.
         val isP3Pro = deviceModel()?.startsWith("RE6079") == true
+        val isK13 = productModel()?.startsWith("CPH2729") == true
         val profileLabel = when {
             release.contains(KERNEL_GT6_1310_TAG) -> "gt6-1310"
+            release.contains(KERNEL_GT6_1701_TAG) && isK13 -> "k13-1701"
             release.contains(KERNEL_GT6_1701_TAG) -> "gt6-1701"
             release.contains(KERNEL_P3PRO_1310_TAG) -> "p3pro-1310"
             release.contains(KERNEL_P4_1300_TAG) -> "p4-1300"
