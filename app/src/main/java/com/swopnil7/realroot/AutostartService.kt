@@ -102,7 +102,7 @@ class AutostartService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(
                 DONE_NOTIFICATION_ID,
-                buildNotification("Root ready: open KernelSU to manage apps", ongoing = false)
+                buildNotification("Root ready: open ${kind.label} to manage apps", ongoing = false)
             )
         }
         stopSelf()

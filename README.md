@@ -4,7 +4,7 @@
 
 RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you root until you reboot. Nothing permanent is changed on the phone: reboot (or tap **Turn off root & reboot**) and root is gone.
 
-> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, P3, P3 Pro, P3 Ultra and P4. More devices will be added over time.
+> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, P3, P3 Pro, P3 Ultra, P4, OPPO K13 and OPPO Reno14. More devices will be added over time.
 
 > **Use on a phone you own.** Root is temporary and nothing permanent is flashed. A failed run may reboot the phone once; auto-root won't keep retrying after an unfinished attempt.
 
@@ -19,6 +19,8 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 | Realme P3 Ultra (RMX5030) | `6.1.157-android14-11-o-gb2e0d6cd47c6`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
 | Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580` |
 | Realme GT7 (RMX5061) | `6.1.157-android14-11-o-g78d995d4a8ab`<br>`6.1.172-android14-11-o-gda8dce8b8555` |
+| OPPO K13 (CPH2729) | `6.1.157-android14-11-o-gfa18a61ca1b1` |
+| OPPO Reno14 5G (CPH2737) | `6.1.157-android14-11-o-gad1c2d96acb2` |
 
 More devices will be added over time. If your exact kernel build is not supported, RealRoot will refuse to run rather than guess.
 

@@ -74,3 +74,4 @@ java_pid*.hprof
 .DS_Store
 Thumbs.db
 desktop.ini
+keystore/realroot.keystore

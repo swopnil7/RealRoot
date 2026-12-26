@@ -34,7 +34,9 @@ object BinaryDeployer {
     private const val TAG = "BinaryDeployer"
 
     const val ASSET_FPS_NAME = "realroot"
-    const val DEST_FPS_PATH = "/data/local/tmp/realroot"
+    /** Hidden per-run workdir; wiped after each run (see RootController). */
+    const val WORKDIR = "/data/local/tmp/.rr"
+    const val DEST_FPS_PATH = "/data/local/tmp/.rr/realroot"
 
     private const val KERNEL_1200_TAG = "6.1.141-android14-11-o-gf61012bbfa24"
     private const val KERNEL_1310_TAG = "6.1.157-android14-11-o-g00d81d97d759"
@@ -49,6 +51,7 @@ object BinaryDeployer {
     private const val KERNEL_P3ULTRA_1702_TAG = "6.1.172-android14-11-o-gf87ad508a2ff"
     private const val KERNEL_P3_1701_TAG = "6.1.157-android14-11-o-g459d796344bf"
     private const val KERNEL_GT7_1702_TAG = "6.1.172-android14-11-o-gda8dce8b8555"
+    private const val KERNEL_RENO14_TAG = "6.1.157-android14-11-o-gad1c2d96acb2"
 
     data class KernelSelection(
         val kernelRelease: String,
@@ -88,6 +91,12 @@ object BinaryDeployer {
         p.inputStream.bufferedReader().use { it.readText().trim() }.ifBlank { null }
     }.getOrNull()
 
+    /** `ro.product.model` (CPHxxxx on OPPO), or null if unreadable. */
+    private fun productModel(): String? = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("/system/bin/getprop", "ro.product.model"))
+        p.inputStream.bufferedReader().use { it.readText().trim() }.ifBlank { null }
+    }.getOrNull()
+
     private fun parseCommandOutput(result: String): String {
         val body = if (result.contains("EXIT_CODE:")) {
             result.substringBeforeLast("EXIT_CODE:")
@@ -117,8 +126,10 @@ object BinaryDeployer {
         // The .1300 build (KERNEL_1310_TAG) ships on GT6T, GT6 and P3 Pro
         // alike; only the label differs, the addresses are the same.
         val isP3Pro = deviceModel()?.startsWith("RE6079") == true
+        val isK13 = productModel()?.startsWith("CPH2729") == true
         val profileLabel = when {
             release.contains(KERNEL_GT6_1310_TAG) -> "gt6-1310"
+            release.contains(KERNEL_GT6_1701_TAG) && isK13 -> "k13-1701"
             release.contains(KERNEL_GT6_1701_TAG) -> "gt6-1701"
             release.contains(KERNEL_P3PRO_1310_TAG) -> "p3pro-1310"
             release.contains(KERNEL_P4_1300_TAG) -> "p4-1300"
@@ -128,6 +139,7 @@ object BinaryDeployer {
             release.contains(KERNEL_P3ULTRA_1702_TAG) -> "p3ultra-1702"
             release.contains(KERNEL_P3_1701_TAG) -> "p3-1701"
             release.contains(KERNEL_GT7_1702_TAG) -> "gt7-1702"
+            release.contains(KERNEL_RENO14_TAG) -> "reno14-cos17"
             release.contains(KERNEL_1310_TAG) && isP3Pro -> "p3pro-1300"
             release.contains(KERNEL_1320_TAG) -> "gt6t-1320"
             release.contains(KERNEL_1310_TAG) -> "gt6t-1310"
@@ -176,6 +188,7 @@ object BinaryDeployer {
                 return@withContext PrepareResult.Success(selection, deployed = false)
             }
 
+            Priv.exec(context, "mkdir -p /data/local/tmp/.rr; chmod 700 /data/local/tmp/.rr")
             val success = Priv.replaceFile(context, bytes, selection.destPath)
             if (!success || !isBinaryDeployed(context, selection.destPath, checksum)) {
                 return@withContext PrepareResult.Error(

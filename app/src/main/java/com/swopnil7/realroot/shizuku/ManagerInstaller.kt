@@ -74,7 +74,7 @@ object ManagerInstaller {
         Priv.writeFile(
             context,
             kind.packageName.toByteArray(Charsets.UTF_8),
-            "/data/local/tmp/realroot_preferred_pkg"
+            "/data/local/tmp/.rr/preferred_pkg"
         )
     }
 }

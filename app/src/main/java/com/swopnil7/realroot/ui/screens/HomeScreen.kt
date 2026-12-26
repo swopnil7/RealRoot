@@ -348,7 +348,7 @@ fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Root is active", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "KernelSU is loaded this boot. Turning off unloads the module and reboots the phone; root is off after the restart.",
+                                    "${uiState.managerKind.label} is loaded this boot. Turning off unloads it and reboots the phone.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -473,7 +473,7 @@ fun HomeScreen(
                 }
                 if (uiState.rootStep == RootStep.SUCCESS) {
                     Text(
-                        text = "Root ready. Open KernelSU-Next to manage grants.",
+                        text = "Root ready. Open ${uiState.managerKind.label} to manage grants.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = 10.dp, start = 4.dp)
                     )
