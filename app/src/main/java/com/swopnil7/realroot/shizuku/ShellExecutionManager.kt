@@ -43,7 +43,9 @@ object ShellExecutionManager {
     }
 
     suspend fun ensureBinaryDeployed(context: Context): EnsureBinaryResult = withContext(Dispatchers.IO) {
-        if (!(Priv.pick(context) != null && Priv.isShellReady(context))) {
+        // RootController already probed the shell once this run; do not
+        // probe again here (each probe can cost seconds when unbound).
+        if (Priv.pick(context) == null) {
             return@withContext EnsureBinaryResult.Error("Shizuku shell backend is not answering.")
         }
         when (val result = BinaryDeployer.prepareBinary(context)) {
@@ -309,15 +311,25 @@ object ShellExecutionManager {
         readLogFileInternal(context, target, this)
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Cheap module pre-filter: without a loaded KernelSU module `su`
+     * cannot succeed, so skip the (slow, sometimes hanging) su probe.
+     */
+    suspend fun kernelSuModuleLoaded(context: Context): Boolean {
+        if (Priv.pick(context) == null) return false
+        return runCatching {
+            withTimeoutOrNull(3_000) {
+                Priv.exec(context, "grep -q '^kernelsu ' /proc/modules 2>/dev/null")
+            }?.contains("EXIT_CODE:0") ?: false
+        }.getOrDefault(false)
+    }
+
     suspend fun checkSuWorks(context: Context): Boolean {
         if (Priv.pick(context) == null) return false
+        if (!kernelSuModuleLoaded(context)) return false
         return try {
-            val bounded = withTimeoutOrNull(6_000) {
-                Priv.exec(context, "timeout 4 su -c id 2>/dev/null").contains("uid=0(")
-            }
-            if (bounded == true) return true
-            withTimeoutOrNull(6_000) {
-                Priv.exec(context, "su -c id 2>/dev/null").contains("uid=0(")
+            withTimeoutOrNull(5_000) {
+                Priv.exec(context, "timeout 3 su -c id 2>/dev/null").contains("uid=0(")
             } ?: false
         } catch (e: CancellationException) {
             throw e

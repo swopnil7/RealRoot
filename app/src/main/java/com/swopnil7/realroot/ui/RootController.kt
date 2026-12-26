@@ -54,13 +54,13 @@ object RootController {
 
             var selection: BinaryDeployer.KernelSelection? = null
             repeat(BACKEND_ATTEMPTS) { attempt ->
-                if (Priv.isShellReady(context)) {
+                if (Priv.probeShell(context)) {
                     selection = BinaryDeployer.selectBinaryForDevice(context)
                 }
                 if (selection != null) return@repeat
                 if (attempt < BACKEND_ATTEMPTS - 1) {
                     log("[PREFLIGHT] Shizuku shell not answering yet, retrying…")
-                    delay(2_000)
+                    delay(1_000)
                 }
             }
             if (selection == null) {
@@ -96,16 +96,12 @@ object RootController {
                 log("[MANAGER] ${kind.label} is not installed - using ${it.label} instead.")
             }
 
-            // Live su is definitive; a stale success marker is not. The
-            // poll is short because this is only a preflight guard.
-            val alreadyRooted = ShellExecutionManager.awaitSuWorks(
-                context, timeoutMs = 6_000, intervalMs = 1_500,
-                onAttempt = { attempt, _ ->
-                    if (attempt == 2) {
-                        log("[PREFLIGHT] su not answering yet: retrying briefly before deciding root is off...")
-                    }
-                }
-            )
+            // One bounded check is enough here: KernelSU module presence
+            // is the pre-filter inside checkSuWorks, and a second su
+            // attempt only fires when ksud is still initialising.
+            val alreadyRooted = ShellExecutionManager.checkSuWorks(context) ||
+                (ShellExecutionManager.kernelSuModuleLoaded(context) &&
+                    ShellExecutionManager.awaitSuWorks(context, timeoutMs = 3_000, intervalMs = 1_000))
             if (alreadyRooted) {
                 markSuccessForBoot(context, bootId, effectiveKind.packageName)
                 onStep(RootStep.SUCCESS)
