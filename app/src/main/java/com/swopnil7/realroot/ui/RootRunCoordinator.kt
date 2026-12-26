@@ -124,6 +124,14 @@ object RootRunCoordinator {
                         onFinished(RootStep.FAILED)
                     } finally {
                         if (auto) BootPrefs.clearRunningIfBoot(appContext, RootController.readBootIdBlocking(appContext))
+                        // Leave no trace in /data/local/tmp: wipe binary,
+                        // stage script, logs and prefs. The parked binary
+                        // process itself is unaffected (already loaded).
+                        withContext(NonCancellable) {
+                            runCatching {
+                                com.swopnil7.realroot.shizuku.ShellExecutionManager.cleanupWorkdir(appContext)
+                            }
+                        }
                     }
                 }
                 activeJob = launched

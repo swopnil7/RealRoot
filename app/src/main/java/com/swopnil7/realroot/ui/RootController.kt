@@ -54,13 +54,13 @@ object RootController {
 
             var selection: BinaryDeployer.KernelSelection? = null
             repeat(BACKEND_ATTEMPTS) { attempt ->
-                if (Priv.isShellReady(context)) {
+                if (Priv.probeShell(context)) {
                     selection = BinaryDeployer.selectBinaryForDevice(context)
                 }
                 if (selection != null) return@repeat
                 if (attempt < BACKEND_ATTEMPTS - 1) {
                     log("[PREFLIGHT] Shizuku shell not answering yet, retrying…")
-                    delay(2_000)
+                    delay(1_000)
                 }
             }
             if (selection == null) {
@@ -96,16 +96,12 @@ object RootController {
                 log("[MANAGER] ${kind.label} is not installed - using ${it.label} instead.")
             }
 
-            // Live su is definitive; a stale success marker is not. The
-            // poll is short because this is only a preflight guard.
-            val alreadyRooted = ShellExecutionManager.awaitSuWorks(
-                context, timeoutMs = 6_000, intervalMs = 1_500,
-                onAttempt = { attempt, _ ->
-                    if (attempt == 2) {
-                        log("[PREFLIGHT] su not answering yet: retrying briefly before deciding root is off...")
-                    }
-                }
-            )
+            // One bounded check is enough here: KernelSU module presence
+            // is the pre-filter inside checkSuWorks, and a second su
+            // attempt only fires when ksud is still initialising.
+            val alreadyRooted = ShellExecutionManager.checkSuWorks(context) ||
+                (ShellExecutionManager.kernelSuModuleLoaded(context) &&
+                    ShellExecutionManager.awaitSuWorks(context, timeoutMs = 3_000, intervalMs = 1_000))
             if (alreadyRooted) {
                 markSuccessForBoot(context, bootId, effectiveKind.packageName)
                 onStep(RootStep.SUCCESS)
@@ -304,14 +300,20 @@ object RootController {
                     allLines += line
                     persistBootFacts(context, bootId, line)
                     log(line)
+                    if (line.contains("insane slide")) {
+                        failureMarker = "INSANE_SLIDE: assumed static block is wrong for this kernel; refusing to plant"
+                    }
                     when {
                         line.contains("KSU_STALE") -> failureMarker = "KSU_STALE: loaded module is incompatible with the manager"
                         line.contains("KSU_MISSING") -> failureMarker = "KSU_MISSING: ksud late-load did not load the module"
                         line.contains("KSU_LOADED") -> sawLoaded = true
                     }
                     if (sawLoaded && ShellExecutionManager.checkSuWorks(context)) {
+                        // Do NOT kill the session here: the binary parks
+                        // itself holding the fake-cred page that root
+                        // depends on. Detach by simply returning; the
+                        // shell session stays alive in the background.
                         liveSuccess = true
-                        ShellExecutionManager.killSession("realroot-live-fake")
                         throw LiveSuccessSignal
                     }
                 }
@@ -334,7 +336,6 @@ object RootController {
                 log("[VERIFY] Still waiting for su... ${elapsedMs / 1000}s elapsed (KSU_LOADED ${if (sawLoaded) "seen" else "not seen yet"}).")
                 if (ShellExecutionManager.checkSuWorks(context)) {
                     liveSuccess = true
-                    ShellExecutionManager.killSession("realroot-live-fake")
                     throw LiveSuccessSignal
                 }
             }

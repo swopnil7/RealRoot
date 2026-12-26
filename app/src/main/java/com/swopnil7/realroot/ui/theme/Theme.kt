@@ -134,7 +134,10 @@ fun RealRootTheme(
     // Semantic log accents (success/error/warn/…) stay fixed light/dark
     // values tuned for readability on either surface, like a terminal.
     val terminalPalette = (if (darkTheme) DarkTerminalPalette else LightTerminalPalette).copy(
-        bg = colorScheme.surfaceContainerLowest,
+        // Same token as every card on Home. surfaceContainerLowest is
+        // near-black in dynamic dark schemes and caused the black-box
+        // mismatch against the tinted surfaces around it.
+        bg = colorScheme.surfaceContainerLow,
         text = colorScheme.onSurface,
         muted = colorScheme.onSurfaceVariant
     )

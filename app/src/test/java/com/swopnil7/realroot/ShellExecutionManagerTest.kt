@@ -17,7 +17,7 @@ class ShellExecutionManagerTest {
         // TARGET_COMMAND/FAKE_DETACHED_COMMAND constants were replaced by
         // path-parametric helpers in ShellExecutionManager; the deployed
         // path itself is owned by BinaryDeployer.
-        assertEquals("/data/local/tmp/realroot", com.swopnil7.realroot.shizuku.BinaryDeployer.DEST_FPS_PATH)
+        assertEquals("/data/local/tmp/.rr/realroot", com.swopnil7.realroot.shizuku.BinaryDeployer.DEST_FPS_PATH)
         assertEquals("realroot", com.swopnil7.realroot.shizuku.BinaryDeployer.ASSET_FPS_NAME)
     }
 

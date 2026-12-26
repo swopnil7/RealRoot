@@ -131,4 +131,12 @@ object Priv {
             exec(context, "id -u").lines().any { it.trim() == "2000" }
         }.getOrDefault(false)
     }
+
+    /**
+     * One bounded liveness probe for a whole run. Callers previously
+     * invoked isShellReady repeatedly (selection, deploy, su checks),
+     * each waiting up to ~3 s for an unbound service to time out.
+     */
+    suspend fun probeShell(context: Context): Boolean =
+        kotlinx.coroutines.withTimeoutOrNull(4_000) { isShellReady(context) } ?: false
 }

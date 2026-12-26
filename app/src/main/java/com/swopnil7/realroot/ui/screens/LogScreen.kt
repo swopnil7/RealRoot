@@ -216,7 +216,8 @@ fun LogScreen(
                 .fillMaxWidth()
                 .weight(1f),
             shape = RoundedCornerShape(20.dp),
-            color = terminal.bg
+            color = terminal.bg,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             if (filteredLogs.isEmpty()) {
                 Box(

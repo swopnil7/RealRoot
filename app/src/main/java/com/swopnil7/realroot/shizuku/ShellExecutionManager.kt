@@ -43,7 +43,9 @@ object ShellExecutionManager {
     }
 
     suspend fun ensureBinaryDeployed(context: Context): EnsureBinaryResult = withContext(Dispatchers.IO) {
-        if (!(Priv.pick(context) != null && Priv.isShellReady(context))) {
+        // RootController already probed the shell once this run; do not
+        // probe again here (each probe can cost seconds when unbound).
+        if (Priv.pick(context) == null) {
             return@withContext EnsureBinaryResult.Error("Shizuku shell backend is not answering.")
         }
         when (val result = BinaryDeployer.prepareBinary(context)) {
@@ -97,7 +99,7 @@ object ShellExecutionManager {
     }
 
     fun detachedLogPath(runId: String): String =
-        "/data/local/tmp/realroot_fake_${runId}.log"
+        "/data/local/tmp/.rr/fake_${runId}.log"
 
     suspend fun fetchDetachedLogLines(context: Context, logPath: String): List<String>? =
         withContext(Dispatchers.IO) {
@@ -143,7 +145,7 @@ object ShellExecutionManager {
     }
 
     @Volatile
-    var currentLogPath: String = "/data/local/tmp/realroot_fake.log"
+    var currentLogPath: String = "/data/local/tmp/.rr/fake.log"
         private set
 
     fun streamCommand(sessionId: String, command: String): Flow<StreamEvent> = channelFlow {
@@ -301,7 +303,7 @@ object ShellExecutionManager {
         runStartFake(context, isDetached = true)
 
     fun readDetachedLog(context: Context, logPath: String = currentLogPath): Flow<String> = channelFlow {
-        val target = if (logPath == "/data/local/tmp/realroot_fake.log") {
+        val target = if (logPath == "/data/local/tmp/.rr/fake.log" || logPath == "/data/local/tmp/realroot_fake.log") {
             listDetachedLogPaths(context).firstOrNull() ?: logPath
         } else {
             logPath
@@ -309,15 +311,25 @@ object ShellExecutionManager {
         readLogFileInternal(context, target, this)
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Cheap module pre-filter: without a loaded KernelSU module `su`
+     * cannot succeed, so skip the (slow, sometimes hanging) su probe.
+     */
+    suspend fun kernelSuModuleLoaded(context: Context): Boolean {
+        if (Priv.pick(context) == null) return false
+        return runCatching {
+            withTimeoutOrNull(3_000) {
+                Priv.exec(context, "grep -q '^kernelsu ' /proc/modules 2>/dev/null")
+            }?.contains("EXIT_CODE:0") ?: false
+        }.getOrDefault(false)
+    }
+
     suspend fun checkSuWorks(context: Context): Boolean {
         if (Priv.pick(context) == null) return false
+        if (!kernelSuModuleLoaded(context)) return false
         return try {
-            val bounded = withTimeoutOrNull(6_000) {
-                Priv.exec(context, "timeout 4 su -c id 2>/dev/null").contains("uid=0(")
-            }
-            if (bounded == true) return true
-            withTimeoutOrNull(6_000) {
-                Priv.exec(context, "su -c id 2>/dev/null").contains("uid=0(")
+            withTimeoutOrNull(5_000) {
+                Priv.exec(context, "timeout 3 su -c id 2>/dev/null").contains("uid=0(")
             } ?: false
         } catch (e: CancellationException) {
             throw e
@@ -344,10 +356,35 @@ object ShellExecutionManager {
         }
     }
 
+    /** Wipe the hidden workdir (binary, stage script, logs, prefs). */
+    suspend fun cleanupWorkdir(context: Context) {
+        // Never wipe while a previous exploit is still parked in this
+        // boot: its log is the attach target for the next tap, and
+        // deleting it strands the user with a misleading error.
+        if (findRunningDetachedExploit(context) != null) return
+        // On cold start the user service may not be bound yet; wait
+        // briefly for it instead of silently leaving traces behind.
+        var attempts = 0
+        while (Priv.pick(context) == null && attempts < 10) {
+            delay(300)
+            attempts++
+        }
+        if (Priv.pick(context) == null) return
+        if (findRunningDetachedExploit(context) != null) return
+        withTimeoutOrNull(5_000) {
+            Priv.exec(
+                context,
+                "rm -rf /data/local/tmp/.rr /data/local/tmp/realroot /data/local/tmp/realroot_stage.sh " +
+                    "/data/local/tmp/realroot_preferred_pkg /data/local/tmp/realroot_fake*.log " +
+                    "/data/local/tmp/timer_last.log /data/local/tmp/libksud.so 2>/dev/null; true"
+            )
+        }
+    }
+
     suspend fun findRunningDetachedExploit(context: Context): String? {
         if (Priv.pick(context) == null) return null
         val result = withTimeoutOrNull(5_000) {
-            Priv.exec(context, "pgrep -f '^/data/local/tmp/realroot fake$' 2>/dev/null | head -1")
+            Priv.exec(context, "pgrep -f '^/data/local/tmp/(\\.rr/|realroot)realroot fake$' 2>/dev/null | head -1")
         } ?: return null
         return result.lineSequence().map { it.trim() }.firstOrNull { it.matches(Regex("[0-9]+")) }
     }
@@ -355,7 +392,7 @@ object ShellExecutionManager {
     suspend fun detachedLogPathForPid(context: Context, pid: String): String? {
         if (Priv.pick(context) == null) return null
         val result = withTimeoutOrNull(5_000) {
-            Priv.exec(context, "grep -l '^=== start pid=$pid ' /data/local/tmp/realroot_fake*.log 2>/dev/null | head -1")
+            Priv.exec(context, "grep -l '^=== start pid=$pid ' /data/local/tmp/.rr/fake*.log /data/local/tmp/realroot_fake*.log 2>/dev/null | head -1")
         } ?: return null
         return result.lineSequence().map { it.trim() }
             .firstOrNull { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
@@ -364,7 +401,7 @@ object ShellExecutionManager {
     suspend fun listDetachedLogPaths(context: Context): List<String> {
         if (Priv.pick(context) == null) return emptyList()
         val result = withTimeoutOrNull(5_000) {
-            Priv.exec(context, "ls -t /data/local/tmp/realroot_fake*.log 2>/dev/null")
+            Priv.exec(context, "ls -t /data/local/tmp/.rr/fake*.log /data/local/tmp/realroot_fake*.log 2>/dev/null")
         } ?: return emptyList()
         return result.lineSequence().map { it.trim() }
             .filter { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
