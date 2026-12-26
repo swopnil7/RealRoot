@@ -7,6 +7,31 @@ android {
     namespace = "com.swopnil7.realroot"
     compileSdk = 37
 
+    // One persistent release key so local and CI builds share a
+    // signature (the debug config differs per machine/runner and
+    // breaks in-app updates with a signature mismatch). Passwords
+    // come from env in CI; local defaults match the committed
+    // keystore for this sideload-only app.
+    signingConfigs {
+        create("release") {
+            val envStore = providers.environmentVariable("KEYSTORE_PATH").orNull
+            val envStorePass = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+            val envAlias = providers.environmentVariable("KEY_ALIAS").orNull
+            val envKeyPass = providers.environmentVariable("KEY_PASSWORD").orNull
+            if (envStore != null && envStorePass != null && envAlias != null && envKeyPass != null) {
+                storeFile = file(envStore)
+                storePassword = envStorePass
+                keyAlias = envAlias
+                keyPassword = envKeyPass
+            } else {
+                storeFile = file("../keystore/realroot.keystore")
+                storePassword = "realrootpass"
+                keyAlias = "realroot"
+                keyPassword = "realrootpass"
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.swopnil7.realroot"
         minSdk = 29
@@ -31,7 +56,7 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "src/main/keepRules/rules.keep"

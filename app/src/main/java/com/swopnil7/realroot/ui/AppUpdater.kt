@@ -168,8 +168,37 @@ class AppUpdater(private val context: Context) {
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Target the system installer directly; a bare ACTION_VIEW
+            // resolves to every APK handler and shows an "Open with"
+            // chooser on ColorOS instead of installing.
+            val installer = context.packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                0
+            ).firstOrNull { it.activityInfo.packageName == "com.android.packageinstaller" }
+                ?: context.packageManager.queryIntentActivities(
+                    Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    0
+                ).firstOrNull { it.activityInfo.packageName.contains("packageinstaller", ignoreCase = true) }
+            if (installer != null) {
+                setClassName(
+                    installer.activityInfo.packageName,
+                    installer.activityInfo.name
+                )
+            }
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                // Fallback: untargeted view intent.
+                val fallback = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, APK_MIME_TYPE)
+                    clipData = ClipData.newRawUri(null, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            }
     }
 
     private fun BuildConfigVersion(): String = runCatching {

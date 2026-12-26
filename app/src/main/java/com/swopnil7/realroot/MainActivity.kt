@@ -53,7 +53,9 @@ import com.swopnil7.realroot.ui.UpdateCheckState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalUriHandler
@@ -160,6 +162,7 @@ fun RealRootApp(
 
     if (updateDialogVisible) {
         val available = (updateState as? UpdateCheckState.Available)?.update
+        val downloading = (updateState as? UpdateCheckState.Downloading)
         val downloaded = (updateState as? UpdateCheckState.Downloaded)
         if (downloaded != null) {
             AlertDialog(
@@ -177,6 +180,35 @@ fun RealRootApp(
                 confirmButton = {
                     TextButton(onClick = { viewModel.installDownloadedUpdate() }) { Text("Install") }
                 },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Later") }
+                }
+            )
+        } else if (downloading != null) {
+            val pct = downloading.progress?.let { (it * 100).toInt() }
+            val sizeText = downloading.update.apkSizeBytes.takeIf { it > 0 }?.let {
+                " · %.1f MB".format(it / 1_048_576.0)
+            } ?: ""
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Downloading v${downloading.update.versionName}") },
+                text = {
+                    Column {
+                        Text(
+                            if (pct != null) "Downloading… $pct%$sizeText" else "Downloading…$sizeText"
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (downloading.progress != null) {
+                            LinearProgressIndicator(
+                                progress = { downloading.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Later") }
                 }
