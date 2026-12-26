@@ -35,6 +35,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -102,6 +104,9 @@ fun AboutScreen(
     onDynamicColorChange: (Boolean) -> Unit,
     onRefreshRateChange: (Float) -> Unit,
     onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onOpenReleaseUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uriHandler = LocalUriHandler.current
@@ -137,6 +142,8 @@ fun AboutScreen(
             updateState = updateState,
             onBack = { page = AboutPage.MAIN },
             onCheckUpdates = onCheckUpdates,
+            onDownloadUpdate = onDownloadUpdate,
+            onInstallUpdate = onInstallUpdate,
             onOpenUrl = { openUrl(it) }
         )
         AboutPage.APPEARANCE -> AppearancePage(
@@ -409,8 +416,16 @@ private fun UpdatesPage(
     updateState: UpdateCheckState,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
+    val availableUpdate = when (updateState) {
+        is UpdateCheckState.Available -> updateState.update
+        is UpdateCheckState.Downloading -> updateState.update
+        is UpdateCheckState.Downloaded -> updateState.update
+        else -> null
+    }
     val (latestText, statusText) = when (updateState) {
         is UpdateCheckState.Idle ->
             "Not checked" to "Checks GitHub for the latest RealRoot release."
@@ -419,9 +434,17 @@ private fun UpdatesPage(
         is UpdateCheckState.UpToDate ->
             "v${updateState.latest}" to "You're on the latest release."
         is UpdateCheckState.Available ->
-            "v${updateState.latest}" to "A newer version is available: tap View release to open it."
+            "v${updateState.update.versionName}" to "Update available. Download it here or view the release."
+        is UpdateCheckState.Downloading ->
+            "v${updateState.update.versionName}" to "Downloading update…"
+        is UpdateCheckState.Downloaded ->
+            "v${updateState.update.versionName}" to if (updateState.installBlocked) {
+                "Downloaded to Download/RealRoot-update.apk. Allow installs to continue."
+            } else {
+                "Downloaded to Download/RealRoot-update.apk."
+            }
         is UpdateCheckState.Failed ->
-            "Unknown" to "Couldn't check for updates: ${updateState.message}"
+            "Unknown" to "Couldn't check or download: ${updateState.message}"
     }
     SubpageScaffold(title = "App updates", onBack = onBack) {
         item {
@@ -465,18 +488,71 @@ private fun UpdatesPage(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
                     onClick = onCheckUpdates,
-                    enabled = updateState !is UpdateCheckState.Checking,
+                    enabled = updateState !is UpdateCheckState.Checking &&
+                        updateState !is UpdateCheckState.Downloading,
                     shape = ButtonShape,
                     modifier = Modifier.weight(1f).height(44.dp)
                 ) {
                     Text(if (updateState is UpdateCheckState.Checking) "Checking…" else "Check again")
                 }
-                if (updateState is UpdateCheckState.Available) {
-                    Button(
-                        onClick = { onOpenUrl(updateState.url) },
-                        shape = ButtonShape,
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) { Text("View release") }
+                when (updateState) {
+                    is UpdateCheckState.Available -> {
+                        Button(
+                            onClick = onDownloadUpdate,
+                            shape = ButtonShape,
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) { Text("Download") }
+                    }
+                    is UpdateCheckState.Downloading -> {
+                        FilledTonalButton(
+                            onClick = {},
+                            enabled = false,
+                            shape = ButtonShape,
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            val pct = updateState.progress?.let { " · ${(it * 100).toInt()}%" } ?: ""
+                            Text("Downloading$pct")
+                        }
+                    }
+                    is UpdateCheckState.Downloaded -> {
+                        Button(
+                            onClick = onInstallUpdate,
+                            shape = ButtonShape,
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) { Text("Install") }
+                    }
+                    else -> Unit
+                }
+            }
+            if (updateState is UpdateCheckState.Downloading) {
+                LinearProgressIndicator(
+                    progress = { updateState.progress ?: 0f },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                )
+            }
+        }
+        if (availableUpdate != null) {
+            item {
+                Column {
+                    SectionHeader(title = "What's new in v${availableUpdate.versionName}")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CardColor
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Text(
+                                text = availableUpdate.releaseNotes.ifBlank { "No release notes provided." },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = { onOpenUrl(availableUpdate.releaseUrl) },
+                                shape = ButtonShape,
+                                modifier = Modifier.padding(top = 10.dp).height(40.dp)
+                            ) { Text("View release on GitHub") }
+                        }
+                    }
                 }
             }
         }
@@ -781,7 +857,9 @@ private fun updateSupportingText(state: UpdateCheckState): String = when (state)
     is UpdateCheckState.Idle -> "Check if a newer version is available"
     is UpdateCheckState.Checking -> "Checking…"
     is UpdateCheckState.UpToDate -> "Up to date · v${state.latest}"
-    is UpdateCheckState.Available -> "Update available: v${state.latest}"
+    is UpdateCheckState.Available -> "Update available: v${state.update.versionName}"
+    is UpdateCheckState.Downloading -> "Downloading v${state.update.versionName}…"
+    is UpdateCheckState.Downloaded -> "Downloaded v${state.update.versionName}: tap to install"
     is UpdateCheckState.Failed -> "Couldn't check: tap to retry"
 }
 

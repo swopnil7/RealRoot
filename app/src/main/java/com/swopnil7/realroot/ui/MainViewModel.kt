@@ -93,11 +93,21 @@ private data class ExtraUiState(
     val disarmed: Boolean = false,
 )
 
+data class AvailableUpdateUi(
+    val versionName: String,
+    val releaseNotes: String,
+    val apkUrl: String,
+    val apkSizeBytes: Long,
+    val releaseUrl: String,
+)
+
 sealed interface UpdateCheckState {
     data object Idle : UpdateCheckState
     data object Checking : UpdateCheckState
     data class UpToDate(val latest: String) : UpdateCheckState
-    data class Available(val latest: String, val url: String) : UpdateCheckState
+    data class Available(val update: AvailableUpdateUi) : UpdateCheckState
+    data class Downloading(val update: AvailableUpdateUi, val progress: Float?) : UpdateCheckState
+    data class Downloaded(val update: AvailableUpdateUi, val installBlocked: Boolean) : UpdateCheckState
     data class Failed(val message: String) : UpdateCheckState
 }
 
@@ -272,57 +282,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
 
-    fun checkForUpdates() {
-        if (_updateState.value is UpdateCheckState.Checking) return
+    private val _updateDialogVisible = MutableStateFlow(false)
+    val updateDialogVisible: StateFlow<Boolean> = _updateDialogVisible.asStateFlow()
+
+    private val updater = AppUpdater(getApplication())
+    private var downloadedUpdateFile: java.io.File? = null
+
+    fun checkForUpdates(manual: Boolean = true) {
+        val current = _updateState.value
+        if (current is UpdateCheckState.Checking || current is UpdateCheckState.Downloading) return
         viewModelScope.launch {
             _updateState.value = UpdateCheckState.Checking
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val conn = (URL("https://api.github.com/repos/swopnil7/RealRoot/releases/latest")
-                        .openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 10_000
-                        readTimeout = 10_000
-                        setRequestProperty("User-Agent", "RealRoot-android")
-                        setRequestProperty("Accept", "application/vnd.github+json")
+            runCatching { updater.checkForUpdate(currentAppVersion()) }
+                .onSuccess { available ->
+                    if (available != null) {
+                        val ui = AvailableUpdateUi(
+                            versionName = available.versionName,
+                            releaseNotes = available.releaseNotes,
+                            apkUrl = available.apkUrl,
+                            apkSizeBytes = available.apkSizeBytes,
+                            releaseUrl = available.releaseUrl,
+                        )
+                        _updateState.value = UpdateCheckState.Available(ui)
+                        if (manual || !isUpdateDismissed(ui.versionName)) {
+                            _updateDialogVisible.value = true
+                        }
+                    } else {
+                        _updateState.value = UpdateCheckState.UpToDate(currentAppVersion())
                     }
-                    val code = conn.responseCode
-                    if (code !in 200..299) error("HTTP $code")
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val tag = json.getString("tag_name").removePrefix("v")
-                    val url = json.optString("html_url")
-                        .ifBlank { "https://github.com/swopnil7/RealRoot/releases/latest" }
-                    tag to url
                 }
-            }
-            result.onSuccess { (latest, url) ->
-                _updateState.value = if (isNewerVersion(latest, currentAppVersion())) {
-                    UpdateCheckState.Available(latest, url)
-                } else {
-                    UpdateCheckState.UpToDate(latest)
+                .onFailure {
+                    _updateState.value = UpdateCheckState.Failed(it.message ?: "network error")
                 }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        (_updateState.value as? UpdateCheckState.Available)?.update?.let { update ->
+            uiPrefs.edit().putString("ignored_update", update.versionName).apply()
+        }
+        _updateDialogVisible.value = false
+        if (_updateState.value is UpdateCheckState.Downloaded) {
+            updater.deleteUpdateFiles(downloadedUpdateFile)
+            downloadedUpdateFile = null
+            _updateState.value = UpdateCheckState.Available(
+                (_updateState.value as UpdateCheckState.Downloaded).update
+            )
+        }
+    }
+
+    fun onUpdateInstalled() {
+        updater.deleteUpdateFiles(downloadedUpdateFile)
+        downloadedUpdateFile = null
+        _updateDialogVisible.value = false
+    }
+
+    fun downloadUpdate() {
+        val update = (listOfNotNull(
+            (_updateState.value as? UpdateCheckState.Available)?.update,
+            (_updateState.value as? UpdateCheckState.Downloading)?.update,
+            (_updateState.value as? UpdateCheckState.Downloaded)?.update,
+        ).firstOrNull()) ?: return
+        if (_updateState.value is UpdateCheckState.Downloading) return
+        viewModelScope.launch {
+            _updateState.value = UpdateCheckState.Downloading(update, null)
+            runCatching {
+                updater.downloadApk(
+                    AvailableUpdate(update.versionName, update.releaseNotes, update.apkUrl, update.apkSizeBytes, update.releaseUrl)
+                ) { progress ->
+                    _updateState.value = UpdateCheckState.Downloading(update, progress)
+                }
+            }.onSuccess { file ->
+                downloadedUpdateFile = file
+                val blocked = !updater.canInstallPackages()
+                _updateState.value = UpdateCheckState.Downloaded(update, blocked)
+                _updateDialogVisible.value = true
+                if (!blocked) updater.installApk(file)
             }.onFailure {
-                _updateState.value = UpdateCheckState.Failed(it.message ?: "network error")
+                _updateState.value = UpdateCheckState.Failed(it.message ?: "download failed")
             }
         }
     }
+
+    fun installDownloadedUpdate() {
+        val file = downloadedUpdateFile ?: return
+        if (!updater.canInstallPackages()) {
+            (_updateState.value as? UpdateCheckState.Downloaded)?.let { state ->
+                _updateState.value = UpdateCheckState.Downloaded(state.update, installBlocked = true)
+            }
+            updater.openUnknownSourcesSettings()
+            return
+        }
+        updater.installApk(file)
+    }
+
+    fun refreshInstallPermission() {
+        val state = _updateState.value as? UpdateCheckState.Downloaded ?: return
+        val blocked = !updater.canInstallPackages()
+        if (blocked != state.installBlocked) {
+            _updateState.value = UpdateCheckState.Downloaded(state.update, blocked)
+        }
+    }
+
+    private fun isUpdateDismissed(version: String): Boolean =
+        uiPrefs.getString("ignored_update", null) == version
 
     private fun currentAppVersion(): String = runCatching {
         getApplication<Application>().packageManager
             .getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1"
     }.getOrDefault("1.1")
-
-    private fun isNewerVersion(latest: String, current: String): Boolean {
-        fun parts(v: String) = v.trim().removePrefix("v").split('.')
-            .map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
-        val l = parts(latest)
-        val c = parts(current)
-        for (i in 0 until maxOf(l.size, c.size)) {
-            val lv = l.getOrElse(i) { 0 }
-            val cv = c.getOrElse(i) { 0 }
-            if (lv != cv) return lv > cv
-        }
-        return false
-    }
 
     fun refreshRooted() {
         if (_isExecuting.value || RootRunCoordinator.state.value.isActive) return
@@ -443,6 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ShizukuManager.addUserServiceConnectionListener(userServiceConnectionListener)
         updateShizukuPermissionState()
         refreshManagers()
+        checkForUpdates(manual = false)
         viewModelScope.launch {
             BootLog.drain(getApplication()).forEach { addLog("[BOOT] $it") }
             BootPrefs.lastRunLogRunId(getApplication())?.let { runId ->
