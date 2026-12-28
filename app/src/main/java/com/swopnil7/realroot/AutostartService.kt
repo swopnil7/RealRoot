@@ -135,7 +135,6 @@ class AutostartService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("RealRoot auto-root")
             .setContentText(text)
             .setOngoing(ongoing)
             .setContentIntent(openIntent)
