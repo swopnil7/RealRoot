@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -96,6 +97,8 @@ fun AboutScreen(
     isShizukuReady: Boolean,
     isExecuting: Boolean,
     onRunCommand: (String) -> Unit,
+    antiRootBypassEnabled: Boolean,
+    onSetAntiRootBypass: (Boolean) -> Unit,
     themeMode: ThemeMode,
     dynamicColor: Boolean,
     refreshRateHz: Float,
@@ -130,6 +133,8 @@ fun AboutScreen(
         AboutPage.MAIN -> AboutMainPage(
             versionName = versionName,
             updateState = updateState,
+            antiRootBypassEnabled = antiRootBypassEnabled,
+            onSetAntiRootBypass = onSetAntiRootBypass,
             themeMode = themeMode,
             dynamicColor = dynamicColor,
             refreshRateHz = refreshRateHz,
@@ -201,6 +206,8 @@ private fun SubpageScaffold(
 private fun AboutMainPage(
     versionName: String,
     updateState: UpdateCheckState,
+    antiRootBypassEnabled: Boolean,
+    onSetAntiRootBypass: (Boolean) -> Unit,
     themeMode: ThemeMode,
     dynamicColor: Boolean,
     refreshRateHz: Float,
@@ -329,7 +336,7 @@ private fun AboutMainPage(
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = GroupMiddleShape,
+                        shape = GroupBottomShape,
                         color = CardColor,
                         onClick = { onNavigate(AboutPage.DEVICES) }
                     ) {
@@ -338,6 +345,28 @@ private fun AboutMainPage(
                             headline = "Supported devices",
                             supporting = "Kernels with a profile in this build",
                             external = false
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Column {
+                SectionHeader(title = "Developer options")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = GroupTopShape,
+                        color = CardColor
+                    ) {
+                        AboutToggleRowContent(
+                            icon = Icons.Rounded.Security,
+                            tone = MaterialTheme.colorScheme.secondaryContainer to
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                            title = "AntiRoot dialog bypass",
+                            subtitle = "On OPlus builds with the AntiRoot dialog, pauses com.oplus.exsystemservice during a run and re-enables it automatically.",
+                            checked = antiRootBypassEnabled,
+                            onCheckedChange = onSetAntiRootBypass
                         )
                     }
                     Surface(
@@ -358,7 +387,7 @@ private fun AboutMainPage(
         }
         item {
             Text(
-                text = "Derived from upstream TimerRoot by boXken: original exploit by YuKongA et al. Fork by swopnil7.",
+                text = "Derived from upstream TimerRoot by boXken: original CVE-2026-98260 exploit by YuKongA et al. Fork by swopnil7.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -714,6 +743,7 @@ private fun UsagePage(onBack: () -> Unit) {
         "Start the Shizuku server and grant RealRoot permission.",
         "Tap Root now on the Home tab.",
         "Watch the Log tab; success shows Root is active and ends with KSU_LOADED. Allow apps in the KernelSU manager afterwards.",
+        "On OPlus builds with the anti_root_dialog service, RealRoot automatically pauses com.oplus.exsystemservice during a run so the dialog cannot force-reboot the phone, then re-enables it automatically (toggle in About > Developer options).",
         "Root is temporary: after a reboot, start Shizuku again and tap Root now, or enable Auto-root on boot (needs Shizuku running after boot; seamless with autostart-capable Shizuku like Shizuku-Next).",
         "If a run fails, reboot to clean parked processes; never force-kill them."
     )
@@ -808,6 +838,45 @@ private fun DevicesPage(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AboutToggleRowContent(
+    icon: ImageVector,
+    tone: Pair<Color, Color>,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AboutIconBadge(icon = icon, container = tone.first, content = tone.second)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        )
     }
 }
 

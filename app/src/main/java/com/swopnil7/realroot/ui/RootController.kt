@@ -2,6 +2,7 @@ package com.swopnil7.realroot.ui
 
 import android.content.Context
 import android.util.Log
+import com.swopnil7.realroot.shizuku.AntiRootGuard
 import com.swopnil7.realroot.shizuku.BinaryDeployer
 import com.swopnil7.realroot.shizuku.ManagerInstaller
 import com.swopnil7.realroot.shizuku.ManagerKind
@@ -152,8 +153,9 @@ object RootController {
             }
 
             onStep(RootStep.VERIFYING)
-            log("[RUN] Starting exploit in live mode (run $runId).")
+            val antiRootHeld = AntiRootGuard.disableForExploit(context, log)
             val outcome = try {
+                log("[RUN] Starting exploit in live mode (run $runId).")
                 runLiveFakeAndVerify(
                     context = context,
                     bootId = bootId,
@@ -165,6 +167,10 @@ object RootController {
             } catch (e: LiveTimeoutSignal) {
                 log("[ERROR] Exploit timed out without live su confirmation. Reboot before retrying if unsure.")
                 VerifyOutcome(VerifyOutcome.Kind.STUCK)
+            } finally {
+                if (antiRootHeld) {
+                    withContext(NonCancellable) { AntiRootGuard.restore(context, log) }
+                }
             }
 
             return when (outcome.kind) {

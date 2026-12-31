@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.swopnil7.realroot.BootLog
 import com.swopnil7.realroot.BootPrefs
+import com.swopnil7.realroot.shizuku.AntiRootGuard
 import com.swopnil7.realroot.shizuku.BinaryDeployer
 import com.swopnil7.realroot.shizuku.ManagerInstaller
 import com.swopnil7.realroot.shizuku.ManagerKind
@@ -64,6 +65,7 @@ data class MainUiState(
     val rootStep: RootStep = RootStep.IDLE,
     val managerInstalled: Boolean? = null,
     val autoRootEnabled: Boolean = false,
+    val antiRootBypassEnabled: Boolean = true,
     val backendReady: Boolean = false,
     val backendLabel: String = "Shizuku",
     val shizukuInstalled: Boolean = false,
@@ -91,6 +93,7 @@ private data class ExtraUiState(
     val installedKinds: Set<ManagerKind> = emptySet(),
     val failedStep: Int? = null,
     val disarmed: Boolean = false,
+    val antiRootBypass: Boolean = true,
 )
 
 data class AvailableUpdateUi(
@@ -191,6 +194,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _autoRootEnabled =
         MutableStateFlow(BootPrefs.isEnabled(getApplication()))
     val autoRootEnabled: StateFlow<Boolean> = _autoRootEnabled.asStateFlow()
+
+    private val _antiRootBypassEnabled =
+        MutableStateFlow(AntiRootGuard.isBypassEnabled(getApplication()))
+    val antiRootBypassEnabled: StateFlow<Boolean> = _antiRootBypassEnabled.asStateFlow()
 
     private var autoRootHandled = false
 
@@ -425,10 +432,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
             combine(
                 combine(rootStep, managerInstalled, autoRootEnabled, rooted, managerKind) { step, manager, auto, isRooted, kind ->
-                    listOf(step, manager, auto, isRooted, kind)
+                    listOf<Any?>(step, manager, auto, isRooted, kind)
                 },
-                autoRootDisarmed
-            ) { parts, disarmed -> parts + disarmed }
+                combine(antiRootBypassEnabled, autoRootDisarmed) { bypass, disarmed -> bypass to disarmed }
+            ) { parts, (bypass, disarmed) ->
+                parts + listOf<Any?>(bypass, disarmed)
+            }
         ) { (kinds, failed), extra, parts ->
             @Suppress("UNCHECKED_CAST")
             extra.copy(
@@ -437,9 +446,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoRoot = parts[2] as Boolean,
                 rooted = parts[3] as Boolean,
                 kind = parts[4] as ManagerKind,
+                antiRootBypass = parts[5] as Boolean,
                 installedKinds = kinds,
                 failedStep = failed,
-                disarmed = parts[5] as Boolean
+                disarmed = parts[6] as Boolean
             )
         }
     ) { (permState, boundState, installedState), deployState, executing, extra ->
@@ -455,6 +465,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rootStep = extra.step,
             managerInstalled = extra.manager,
             autoRootEnabled = extra.autoRoot,
+            antiRootBypassEnabled = extra.antiRootBypass,
             rooted = extra.rooted,
             managerKind = extra.kind,
             installedKinds = extra.installedKinds,
@@ -502,6 +513,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isUserServiceBound.value = true
             addLog("Shizuku UserService connected and bound.")
             checkBinaryStatus()
+            viewModelScope.launch {
+                AntiRootGuard.recoverIfNeeded(getApplication()) { addLog(it) }
+            }
         }
 
         override fun onUserServiceDisconnected() {
@@ -519,6 +533,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshManagers()
         // Clear traces from any previous run/process on every launch.
         viewModelScope.launch { ShellExecutionManager.cleanupWorkdir(getApplication()) }
+        viewModelScope.launch {
+            AntiRootGuard.recoverIfNeeded(getApplication()) { addLog(it) }
+        }
         checkForUpdates(manual = false)
         viewModelScope.launch {
             BootLog.drain(getApplication()).forEach { addLog("[BOOT] $it") }
@@ -747,10 +764,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Auto-root on boot ${if (enabled) "ON: after reboot, start Shizuku once and RealRoot will run automatically" else "OFF"}")
     }
 
-    /**
-     * One-tap flow: preflight (supported kernel?) → manager check →
-     * deploy + run fake (live stream) → verify live `su`.
-     */
+    fun setAntiRootBypassEnabled(enabled: Boolean) {
+        AntiRootGuard.setBypassEnabled(getApplication(), enabled)
+        _antiRootBypassEnabled.value = enabled
+        addLog("AntiRoot dialog bypass ${if (enabled) "ON" else "OFF"}")
+        if (!enabled) {
+            viewModelScope.launch {
+                AntiRootGuard.recoverIfNeeded(getApplication()) { addLog(it) }
+            }
+        }
+    }
+
+    /** Runs the one-tap root flow. */
     fun oneTapRoot(context: Context = getApplication(), auto: Boolean = false) {
         if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] A root run is already active; attaching to it instead of starting another.")
