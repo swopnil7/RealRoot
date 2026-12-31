@@ -47,7 +47,8 @@ object RootController {
         onDeviceInfo: (kernel: String, profile: String) -> Unit,
         onManagerKinds: (Set<ManagerKind>) -> Unit,
         onDeployed: () -> Unit,
-        runId: String = System.currentTimeMillis().toString()
+        runId: String = System.currentTimeMillis().toString(),
+        shouldContinue: () -> Boolean = { true }
     ): RootStep {
         onFailedStep(null)
         try {
@@ -130,6 +131,12 @@ object RootController {
                         RootStep.FAILED
                     }
                 }
+            }
+
+            if (!shouldContinue()) {
+                onStep(RootStep.FAILED); onFailedStep(0)
+                log("[AUTO] Auto-root disabled: stopped before running the exploit.")
+                return RootStep.FAILED
             }
 
             ManagerInstaller.writePreferredPackage(context, effectiveKind)
@@ -291,9 +298,8 @@ object RootController {
         var sawLoaded = false
         var failureMarker: String? = null
         var lastProgressMs = 0L
+        var lastSuProbeMs = 0L
         val startNanos = System.nanoTime()
-        var timedOut = false
-        var liveSuccess = false
 
         try {
         ShellExecutionManager.streamCommand(
@@ -315,11 +321,8 @@ object RootController {
                         line.contains("KSU_LOADED") -> sawLoaded = true
                     }
                     if (sawLoaded && ShellExecutionManager.checkSuWorks(context)) {
-                        // Do NOT kill the session here: the binary parks
-                        // itself holding the fake-cred page that root
-                        // depends on. Detach by simply returning; the
-                        // shell session stays alive in the background.
-                        liveSuccess = true
+                        // Keep the session alive: the parked binary holds
+                        // the fake-cred page that root depends on.
                         throw LiveSuccessSignal
                     }
                 }
@@ -329,19 +332,24 @@ object RootController {
                 is ShellExecutionManager.StreamEvent.Finished -> {
                     log("[PROCESS ENDED] Exit code: ${event.exitCode}")
                 }
+                is ShellExecutionManager.StreamEvent.Heartbeat -> Unit
             }
 
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000
             if (elapsedMs >= VERIFY_TIMEOUT_MS) {
-                timedOut = true
                 ShellExecutionManager.killSession("realroot-live-fake")
                 throw LiveTimeoutSignal
+            }
+            if (sawLoaded && elapsedMs - lastSuProbeMs >= 2_000) {
+                lastSuProbeMs = elapsedMs
+                if (ShellExecutionManager.checkSuWorks(context)) {
+                    throw LiveSuccessSignal
+                }
             }
             if (elapsedMs - lastProgressMs >= 10_000) {
                 lastProgressMs = elapsedMs
                 log("[VERIFY] Still waiting for su... ${elapsedMs / 1000}s elapsed (KSU_LOADED ${if (sawLoaded) "seen" else "not seen yet"}).")
-                if (ShellExecutionManager.checkSuWorks(context)) {
-                    liveSuccess = true
+                if (!sawLoaded && ShellExecutionManager.checkSuWorks(context)) {
                     throw LiveSuccessSignal
                 }
             }
@@ -363,7 +371,15 @@ object RootController {
             log("[ERROR] Manager stage failed and su does not answer. Reboot, then try Root now again.")
             return VerifyOutcome(VerifyOutcome.Kind.MANAGER_FAILED, allLines.joinToString("\n"))
         }
-        log("[ERROR] Exploit finished without live su confirmation. KSU_LOADED ${if (sawLoaded) "was seen" else "was not seen"}. Reboot before retrying if unsure.")
+        if (sawLoaded) {
+            log("[VERIFY] KSU_LOADED was seen: giving su a final check window.")
+            if (ShellExecutionManager.awaitSuWorks(context, timeoutMs = 6_000, intervalMs = 1_500)) {
+                return VerifyOutcome(VerifyOutcome.Kind.SUCCESS, allLines.joinToString("\n"))
+            }
+            log("[ERROR] KernelSU module loaded but su still does not answer. Reboot, then try Root now again.")
+            return VerifyOutcome(VerifyOutcome.Kind.STUCK, allLines.joinToString("\n"))
+        }
+        log("[ERROR] Exploit finished without live su confirmation. KSU_LOADED was not seen. Reboot before retrying if unsure.")
         return VerifyOutcome(VerifyOutcome.Kind.STUCK, allLines.joinToString("\n"))
     }
 

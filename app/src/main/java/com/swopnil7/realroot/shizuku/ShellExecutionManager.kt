@@ -16,6 +16,7 @@ import kotlin.text.isNotBlank
 object ShellExecutionManager {
     private const val TAG = "ShellExecutionManager"
     private const val STREAM_POLL_INTERVAL_MS = 150L
+    private const val STREAM_HEARTBEAT_MS = 1_000L
 
     sealed class EnsureBinaryResult {
         data class Skipped(val selection: BinaryDeployer.KernelSelection) : EnsureBinaryResult()
@@ -27,6 +28,7 @@ object ShellExecutionManager {
         data class Line(val text: String) : StreamEvent()
         data class Finished(val exitCode: Int) : StreamEvent()
         data class Failed(val message: String) : StreamEvent()
+        data object Heartbeat : StreamEvent()
     }
 
     private suspend fun ensureUserService(): Boolean {
@@ -143,9 +145,11 @@ object ShellExecutionManager {
             return@channelFlow
         }
         try {
+        var lastOutputNanos = System.nanoTime()
         while (true) {
             val chunk = runCatching { service.readProcessOutput(sessionId) }.getOrDefault("")
             if (chunk.isNotEmpty()) {
+                lastOutputNanos = System.nanoTime()
                 chunk.lines().forEach { line -> if (line.isNotBlank()) send(StreamEvent.Line(line)) }
             }
             val running = runCatching { service.isProcessRunning(sessionId) }.getOrDefault(false)
@@ -157,6 +161,11 @@ object ShellExecutionManager {
                 val exitCode = runCatching { service.getProcessExitCode(sessionId) }.getOrDefault(-1)
                 send(StreamEvent.Finished(exitCode))
                 return@channelFlow
+            }
+            val now = System.nanoTime()
+            if (now - lastOutputNanos >= STREAM_HEARTBEAT_MS * 1_000_000L) {
+                lastOutputNanos = now
+                send(StreamEvent.Heartbeat)
             }
             delay(STREAM_POLL_INTERVAL_MS)
         }
@@ -258,6 +267,7 @@ object ShellExecutionManager {
                     is StreamEvent.Line -> send(event.text)
                     is StreamEvent.Failed -> send("[ERROR] ${event.message}")
                     is StreamEvent.Finished -> send("[PROCESS ENDED] Exit code: ${event.exitCode}")
+                    is StreamEvent.Heartbeat -> Unit
                 }
             }
             return@channelFlow
@@ -409,6 +419,7 @@ object ShellExecutionManager {
                 is StreamEvent.Line -> send(event.text)
                 is StreamEvent.Failed -> send("[ERROR] ${event.message}")
                 is StreamEvent.Finished -> send("[PROCESS ENDED] Exit code: ${event.exitCode}")
+                is StreamEvent.Heartbeat -> Unit
             }
         }
     }.flowOn(Dispatchers.IO)

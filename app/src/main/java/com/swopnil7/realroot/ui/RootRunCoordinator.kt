@@ -24,15 +24,7 @@ data class RootRunState(
     val isActive: Boolean get() = runId != null && !finished
 }
 
-/**
- * The only owner of an exploit run in this process.
- *
- * MainActivity and AutostartService previously each called RootController
- * independently. That allowed two detached exploits against the same
- * /data/local/tmp/realroot_fake.log and let one coroutine cancellation
- * abandon the other run while its shell-owned child continued. Every UI
- * or service request now attaches to this coordinator instead.
- */
+/** Owns the single active exploit run in this process. UI and service callers attach to it. */
 object RootRunCoordinator {
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,10 +42,16 @@ object RootRunCoordinator {
         onFinished: (RootStep) -> Unit = {}
     ): RootStep {
         val appContext = context.applicationContext
-        val (job, runId, owner) = mutex.withLock {
+        if (auto && !BootPrefs.isEnabled(appContext)) {
+            appendLog("[AUTO] Auto-root disabled; not starting.")
+            return RootStep.FAILED
+        }
+        val launch = mutex.withLock<Triple<Job, String, Boolean>?> {
             val current = _state.value
             if (current.isActive && activeJob?.isActive == true) {
                 Triple(activeJob!!, current.runId!!, false)
+            } else if (auto && !BootPrefs.isEnabled(appContext)) {
+                null
             } else {
                 val newRunId = UUID.randomUUID().toString().replace("-", "").take(12)
                 val steps = MutableStateFlow(RootStep.PREFLIGHT)
@@ -89,7 +87,10 @@ object RootRunCoordinator {
                                 },
                                 onDeviceInfo = { kernel, profile -> info.value = kernel to profile },
                                 onManagerKinds = { installed -> kinds.value = installed },
-                                onDeployed = { deployed.value = true }
+                                onDeployed = { deployed.value = true },
+                                shouldContinue = {
+                                    !auto || BootPrefs.isEnabled(appContext)
+                                }
                             )
                         }
                         _state.value = _state.value.copy(
@@ -124,9 +125,8 @@ object RootRunCoordinator {
                         onFinished(RootStep.FAILED)
                     } finally {
                         if (auto) BootPrefs.clearRunningIfBoot(appContext, RootController.readBootIdBlocking(appContext))
-                        // Leave no trace in /data/local/tmp: wipe binary,
-                        // stage script, logs and prefs. The parked binary
-                        // process itself is unaffected (already loaded).
+                        // Wipe work files in /data/local/tmp; the parked
+                        // exploit process keeps running.
                         withContext(NonCancellable) {
                             runCatching {
                                 com.swopnil7.realroot.shizuku.ShellExecutionManager.cleanupWorkdir(appContext)
@@ -138,6 +138,11 @@ object RootRunCoordinator {
                 Triple(launched, newRunId, true)
             }
         }
+        if (launch == null) {
+            appendLog("[AUTO] Auto-root disabled; not starting.")
+            return RootStep.FAILED
+        }
+        val (job, runId, owner) = launch
 
         if (!owner) {
             appendLog("[RUN] Attaching to active root run $runId.")
@@ -146,9 +151,7 @@ object RootRunCoordinator {
             job.join()
             _state.value.step
         } catch (e: CancellationException) {
-            // A caller being cancelled must not cancel the shared exploit.
-            // The service/UI creates this job under its own supervisor, so
-            // this is only a defensive path.
+            // Caller cancellation must not cancel the shared run.
             throw e
         }
     }

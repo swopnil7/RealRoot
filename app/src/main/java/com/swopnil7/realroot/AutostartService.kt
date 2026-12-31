@@ -16,6 +16,7 @@ import com.swopnil7.realroot.ui.RootRunCoordinator
 import com.swopnil7.realroot.ui.RootRunSource
 import com.swopnil7.realroot.ui.RootStep
 import com.swopnil7.realroot.shizuku.Priv
+import com.swopnil7.realroot.shizuku.ShellExecutionManager
 import com.swopnil7.realroot.shizuku.ShizukuManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,15 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Watchdog for auto-root on boot. Started by [AutoRootBootReceiver];
- * polls for the Shizuku backend
- * and, once one answers, launches MainActivity with the auto-root
- * extra (foreground services are exempt from background-activity
- * launch blocks). Stops itself when root is confirmed or after the
- * overall timeout. This keeps retrying even if the initial activity
- * launch from the receiver was blocked.
- */
+/** Polls for Shizuku after boot and runs the shared one-tap flow once. */
 class AutostartService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,13 +43,23 @@ class AutostartService : Service() {
         super.onDestroy()
     }
 
+    private fun stopIfDisabled(): Boolean {
+        if (BootPrefs.isEnabled(this)) return false
+        BootLog.append(this, "watchdog: auto-root disabled; stopping")
+        BootPrefs.clearRunning(this)
+        stopSelf()
+        return true
+    }
+
     private suspend fun watchLoop() {
         BootLog.append(this, "watchdog service polling for backend")
+        if (stopIfDisabled()) return
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var backendLabel: String? = null
 
         var bindRequested = false
         while (System.currentTimeMillis() < deadline) {
+            if (stopIfDisabled()) return
             val shizuku = runCatching {
                 ShizukuManager.isShizukuAvailable() && ShizukuManager.hasPermission()
             }.getOrDefault(false)
@@ -70,6 +73,7 @@ class AutostartService : Service() {
             delay(3000)
         }
 
+        if (stopIfDisabled()) return
         if (backendLabel == null) {
             BootLog.append(this, "watchdog timed out waiting for backend")
             BootPrefs.clearRunning(this)
@@ -77,6 +81,14 @@ class AutostartService : Service() {
             return
         }
 
+        if (ShellExecutionManager.checkSuWorks(this)) {
+            BootLog.append(this, "root already active for this boot; skipping auto-root (no history or notification)")
+            BootPrefs.clearRunning(this)
+            stopSelf()
+            return
+        }
+
+        if (stopIfDisabled()) return
         BootLog.append(this, "watchdog: backend ready ($backendLabel), running auto-root in service")
         updateNotification("Backend ready ($backendLabel): running auto-root…")
 

@@ -2,10 +2,12 @@ package com.swopnil7.realroot.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.swopnil7.realroot.AutostartService
 import com.swopnil7.realroot.BootLog
 import com.swopnil7.realroot.BootPrefs
 import com.swopnil7.realroot.shizuku.AntiRootGuard
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.swopnil7.realroot.ui.theme.ThemeMode
@@ -195,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val antiRootBypassEnabled: StateFlow<Boolean> = _antiRootBypassEnabled.asStateFlow()
 
     private var autoRootHandled = false
+    private var autoRootLaunchJob: Job? = null
 
     private val _installedKinds = MutableStateFlow<Set<ManagerKind>>(emptySet())
     private val _failedStep = MutableStateFlow<Int?>(null)
@@ -532,12 +536,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         checkForUpdates(manual = false)
         viewModelScope.launch {
-            BootLog.drain(getApplication()).forEach { addLog("[BOOT] $it") }
-            BootPrefs.lastRunLogRunId(getApplication())?.let { runId ->
-                val lines = BootPrefs.readRunLog(getApplication(), runId)
-                if (lines.isNotEmpty() && _logs.value.isEmpty()) {
-                    _logs.value = lines
+            val app = getApplication<Application>()
+            if (BootPrefs.isEnabled(app) || BootPrefs.isDisarmed(app)) {
+                BootLog.drain(app).forEach { addLog("[BOOT] $it") }
+                BootPrefs.lastRunLogRunId(app)?.let { runId ->
+                    val lines = BootPrefs.readRunLog(app, runId)
+                    if (lines.isNotEmpty() && _logs.value.isEmpty()) {
+                        _logs.value = lines
+                    }
                 }
+            } else {
+                BootLog.clear(app)
             }
         }
     }
@@ -723,10 +732,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun stopPendingAutoRoot() {
+        autoRootLaunchJob?.cancel()
+        autoRootLaunchJob = null
+        runCatching {
+            getApplication<Application>().stopService(
+                Intent(getApplication(), AutostartService::class.java)
+            )
+        }
+    }
+
     fun setAutoRootEnabled(enabled: Boolean) {
         BootPrefs.setEnabled(getApplication(), enabled)
         _autoRootEnabled.value = enabled
         _autoRootDisarmed.value = false
+        if (!enabled) {
+            stopPendingAutoRoot()
+            BootLog.clear(getApplication())
+        }
         addLog("Auto-root on boot ${if (enabled) "ON: after reboot, start Shizuku once and RealRoot will run automatically" else "OFF"}")
     }
 
@@ -743,6 +766,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Runs the one-tap root flow. */
     fun oneTapRoot(context: Context = getApplication(), auto: Boolean = false) {
+        if (auto && !BootPrefs.isEnabled(getApplication())) {
+            addLog("[AUTO] Auto-root disabled; not starting.")
+            BootPrefs.clearRunning(context)
+            return
+        }
         if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
             addLog("[WARN] A root run is already active; attaching to it instead of starting another.")
             return
@@ -781,26 +809,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Called from MainActivity when launched by AutoRootBootReceiver.
-     * Waits for Shizuku to be started by the user after boot, then runs
-     * the one-tap flow once. Gives up after ~10 minutes (next boot's
-     * receiver will try again while the switch stays on).
-     */
+    /** Waits for Shizuku after boot and runs the one-tap flow once. */
     fun handleAutoRootLaunch() {
         if (autoRootHandled) return
         autoRootHandled = true
-        viewModelScope.launch {
+        autoRootLaunchJob = viewModelScope.launch {
+            if (!BootPrefs.isEnabled(getApplication())) {
+                addLog("[AUTO] Auto-root is off; not waiting.")
+                BootPrefs.clearRunning(getApplication())
+                return@launch
+            }
             addLog("[AUTO] Auto-root armed: waiting for Shizuku...")
             if (RootRunCoordinator.state.value.isActive) {
                 addLog("[AUTO] A root run is already active; not starting another.")
                 return@launch
             }
             repeat(120) {
+                if (!BootPrefs.isEnabled(getApplication())) {
+                    addLog("[AUTO] Auto-root disabled while waiting; stopping.")
+                    BootPrefs.clearRunning(getApplication())
+                    return@launch
+                }
                 updateShizukuPermissionState()
                 val ready = _shizukuPermissionState.value == ShizukuPermissionStatus.GRANTED &&
                     _isUserServiceBound.value && Priv.isShellReady(getApplication())
                 if (ready) {
+                    if (ShellExecutionManager.checkSuWorks(getApplication())) {
+                        addLog("[AUTO] Root already active this boot; skipping auto-root.")
+                        BootPrefs.clearRunning(getApplication())
+                        return@launch
+                    }
+                    if (!BootPrefs.isEnabled(getApplication())) {
+                        addLog("[AUTO] Auto-root disabled; stopping before root.")
+                        BootPrefs.clearRunning(getApplication())
+                        return@launch
+                    }
                     addLog("[AUTO] Backend ready: running one-tap root.")
                     oneTapRoot(auto = true)
                     return@launch

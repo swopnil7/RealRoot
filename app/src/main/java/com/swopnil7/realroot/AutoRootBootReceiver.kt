@@ -10,16 +10,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Persisted state for the "Auto-root on boot" switch.
- *
- * Limitations (by design): the Shizuku server does not survive a reboot
- * and cannot restart itself, so after boot the user still has to start
- * Shizuku once. RealRoot then notices the binder,
- * runs the one-tap flow automatically, and clears the running flag.
- * If automatic attempts are interrupted by rebooting in three
- * distinct kernel boots, the receiver disarms the feature instead of
- * risking a boot loop. Duplicate BOOT_COMPLETED broadcasts within
- * one boot share a boot_id and never trip the guard by themselves.
+ * Auto-root on boot state. Repeated interrupted attempts across distinct boots
+ * disarm Auto-root; duplicate BOOT_COMPLETED broadcasts share a boot_id.
  */
 object BootPrefs {
     private const val FILE = "realroot_auto_root"
@@ -55,6 +47,14 @@ object BootPrefs {
     fun isDisarmed(context: Context): Boolean =
         prefs(context).getBoolean(KEY_DISARMED, false)
 
+    /** True when root was confirmed for this exact boot (ColorOS soft restarts reuse boot_id). */
+    fun isRootedForBoot(context: Context, bootId: String?): Boolean {
+        if (bootId.isNullOrBlank()) return false
+        val bootState = context.getSharedPreferences("realroot_boot_state", Context.MODE_PRIVATE)
+        return bootState.getString("fake_done_boot_id", null) == bootId &&
+            !bootState.getString("fake_done_pkg", null).isNullOrBlank()
+    }
+
     fun runningBootId(context: Context): String? =
         prefs(context).getString(KEY_RUNNING_BOOT_ID, null)
 
@@ -64,7 +64,7 @@ object BootPrefs {
         return bootId.isNullOrBlank() || runningBoot.isNullOrBlank() || runningBoot == bootId
     }
 
-    /** Legacy callers without a boot id use the plain flag. */
+    /** Plain running flag. */
     fun isRunning(context: Context): Boolean =
         prefs(context).getBoolean(KEY_RUNNING, false)
 
@@ -103,13 +103,7 @@ object BootPrefs {
             .apply()
     }
 
-    /**
-     * Called on the next boot. A running flag left from a *different*
-     * boot_id means the previous attempt was interrupted by that reboot.
-     * Count it as one suspect boot; only repeated suspect boots across
-     * distinct kernel boots disarm auto-root. Duplicate BOOT_COMPLETED
-     * broadcasts inside one boot share the boot_id and are ignored.
-     */
+    /** Counts interrupted attempts across distinct boots and disarms after repeated ones. */
     fun recordInterruptedPreviousBootIfNeeded(context: Context, currentBootId: String?): Boolean {
         val p = prefs(context)
         if (!p.getBoolean(KEY_RUNNING, false)) return false
@@ -118,7 +112,6 @@ object BootPrefs {
             return false
         }
         if (p.getString(KEY_SUSPECT_BOOT_ID, null) == runningBoot) {
-            // Already counted this interrupted boot; just clear stale state.
             p.edit().putBoolean(KEY_RUNNING, false).remove(KEY_RUNNING_BOOT_ID).apply()
             return false
         }
@@ -164,11 +157,6 @@ object BootPrefs {
     private const val MAX_SUSPECT_BOOT_COUNT = 3
 }
 
-/**
- * Starts the one-tap root flow after boot when "Auto-root on boot" is on.
- * Opens MainActivity with the auto-root extra; MainViewModel then waits
- * for Shizuku to come up before running the flow.
- */
 /** Append-only boot-attempt log (files/bootlog.txt), surfaced in the app log on launch. */
 object BootLog {
     private fun file(context: Context) = java.io.File(context.filesDir, "bootlog.txt")
@@ -187,8 +175,13 @@ object BootLog {
         runCatching { f.writeText("") }
         return lines
     }
+
+    fun clear(context: Context) {
+        runCatching { file(context).writeText("") }
+    }
 }
 
+/** Starts the auto-root flow after boot when the switch is enabled. */
 class AutoRootBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -196,10 +189,14 @@ class AutoRootBootReceiver : BroadcastReceiver() {
             intent.action != "android.intent.action.QUICKBOOT_POWERON"
         ) return
 
-        val bootId = readBootIdBlocking(context)
-        BootLog.append(context, "receiver fired action=$intent.action enabled=${BootPrefs.isEnabled(context)} running=${BootPrefs.isRunning(context)} boot_id=$bootId")
-        if (!BootPrefs.isEnabled(context)) return
+        if (!BootPrefs.isEnabled(context)) {
+            BootPrefs.clearRunning(context)
+            BootLog.clear(context)
+            return
+        }
 
+        val bootId = readBootIdBlocking(context)
+        BootLog.append(context, "receiver fired action=$intent.action enabled=true running=${BootPrefs.isRunning(context)} boot_id=$bootId")
         val disarmedNow = BootPrefs.recordInterruptedPreviousBootIfNeeded(context, bootId)
         if (disarmedNow) {
             BootLog.append(context, "repeated interrupted auto-root boots -> disarmed (boot-loop guard)")
@@ -210,11 +207,14 @@ class AutoRootBootReceiver : BroadcastReceiver() {
             BootLog.append(context, "auto-root already running for this boot; ignoring duplicate broadcast")
             return
         }
+        if (BootPrefs.isRootedForBoot(context, bootId)) {
+            BootLog.append(context, "root already active for this boot; skipping auto-root (soft restart)")
+            BootPrefs.clearRunning(context, bootId)
+            return
+        }
 
         BootPrefs.setRunning(context, true, bootId)
-        // Prefer the watchdog service: it survives activity-launch blocks
-        // and retries until Shizuku appears (it can take minutes to come
-        // up after boot: the user starts its server manually).
+        // Prefer the watchdog service; it retries until Shizuku appears.
         val serviceStarted = runCatching {
             AutostartService.start(context)
             BootLog.append(context, "watchdog service started")
@@ -225,8 +225,7 @@ class AutoRootBootReceiver : BroadcastReceiver() {
         }.getOrDefault(false)
 
         if (!serviceStarted) {
-            // Fallback: launch the activity directly (may be BAL-blocked;
-            // the running flag lets a later manual open resume the attempt).
+            // Fallback launch; the running flag lets a later manual open resume.
             val launch = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 putExtra(MainActivity.EXTRA_AUTO_ROOT, true)
