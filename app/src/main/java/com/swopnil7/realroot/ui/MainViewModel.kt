@@ -857,47 +857,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
 
     /**
-     * Turns root off the only reliable way on this platform: unload the
-     * KernelSU module (`ksud unload`, LKM only), restore SELinux
-     * enforcing, then reboot the phone. A ksud unload alone is not
-     * dependable: observed on device: first unload only soft-rebooted
-     * userspace and the module survived (still rooted afterwards);
-     * a second tap completed it and hard-rebooted the kernel. The
-     * explicit reboot makes the outcome deterministic and also cleans
-     * the parked exploit process, which a userspace soft-reboot cannot.
-     * Root is off after the restart (the late-loaded module does not
-     * survive a kernel reboot); this app process dies with the reboot,
-     * so history is saved BEFORE issuing it.
+     * Restores SELinux enforcing, disables Auto-root, saves history, then reboots.
+     * Do not call `ksud unload`: it kills su-domain processes and can panic the device.
      */
     fun turnOffRoot(context: Context = getApplication()) {
         if (_isExecuting.value || RootRunCoordinator.state.value.isActive) return
         viewModelScope.launch {
             _isExecuting.value = true
             try {
-                addLog("[ROOT-OFF] Unloading KernelSU module, restoring enforcing, and rebooting: root will be off after the restart...")
-                // Save history before rebooting: the process dies with the device.
-                // Also clear the per-boot exploit lock (see RootController):
-                // turning root off is what re-arms a same-boot re-root.
+                addLog("[ROOT-OFF] Restoring SELinux enforcing and rebooting: the in-memory root module will be gone after the restart...")
+                // Save history before reboot; clear the per-boot root lock.
                 context.getSharedPreferences("realroot_boot_state", Context.MODE_PRIVATE).edit()
                     .remove("fake_done_boot_id").remove("fake_done_pkg").apply()
-                // Off means off: also disable Auto-root on boot, otherwise the
-                // watchdog would simply re-root after this reboot. (Manual
-                // Root now still works; re-enable the toggle any time.)
+                // Disable Auto-root so the watchdog does not re-root after reboot.
                 BootPrefs.setEnabled(context, false)
                 BootPrefs.clearRunning(context)
+                stopPendingAutoRoot()
+                BootLog.clear(context)
                 _autoRootEnabled.value = false
                 _autoRootDisarmed.value = false
-                addLog("[ROOT-OFF] Auto-root on boot disabled — root stays off after the restart until you Root now again or re-enable it.")
+                addLog("[ROOT-OFF] Auto-root on boot disabled: root stays off after the restart until you Root now again or re-enable it.")
                 HistoryStore.save(context, "turn off root", _logs.value)
                 val out = runCatching {
                     Priv.exec(
                         context,
-                        "su -c 'setenforce 1; if [ -x /data/adb/ksud ]; then /data/adb/ksud unload; " +
-                            "elif [ -x /data/adb/ksu/bin/ksud ]; then /data/adb/ksu/bin/ksud unload; fi; sync; reboot; echo __REBOOT_SENT__'"
+                        "su -c 'setenforce 1; echo __SELINUX__$(getenforce); sync; reboot; echo __REBOOT_SENT__'"
                     )
                 }.onFailure {
-                    // Unload-triggered or our own reboot kills the backend
-                    // mid-command: expected, and the desired outcome.
+                    // The reboot kills the backend mid-command.
                     addLog("[ROOT-OFF] Device is rebooting: ${it.message}")
                 }.getOrNull()
                 if (out != null) {

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -69,8 +70,6 @@ import com.swopnil7.realroot.ui.ShizukuPermissionStatus
 import com.swopnil7.realroot.ui.components.KeyValueRow
 import com.swopnil7.realroot.ui.components.SectionHeader
 
-// Concentric grouped-card shapes: outer corners 20dp, inner corners 4dp,
-// rows stacked 4dp apart so the group reads as one card.
 private val GroupTopShape = RoundedCornerShape(
     topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp
 )
@@ -124,16 +123,13 @@ fun HomeScreen(
         needsPermission -> "Grant RealRoot permission in Shizuku."
         else -> "Start the Shizuku server, then grant RealRoot permission"
     }
-    // Details row is the group's bottom row when no actions row follows it.
     val detailShape = if (isReady) GroupBottomShape else GroupMiddleShape
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        // 16dp side margin everywhere; bottom padding clears the nav bar with room to spare.
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Status group
         item {
             SectionHeader(title = "Status")
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -263,7 +259,6 @@ fun HomeScreen(
             }
         }
 
-        // Root CTA (hidden while already rooted: show turn-off instead)
         item {
             SectionHeader(title = "Root")
             var managerExpanded by remember { mutableStateOf(false) }
@@ -348,7 +343,7 @@ fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Root is active", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${uiState.managerKind.label} is loaded this boot. Turning off unloads it and reboots the phone.",
+                                    "${uiState.managerKind.label} is loaded this boot. Turning off restores SELinux enforcing and reboots the phone.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -369,7 +364,7 @@ fun HomeScreen(
                             AlertDialog(
                                 onDismissRequest = { showTurnOff = false },
                                 title = { Text("Turn off root?") },
-                                text = { Text("This unloads the KernelSU module, restores SELinux enforcing, turns off Auto-root on boot, and reboots the phone. Root will be off after the restart (the parked exploit process is cleaned up too) and stays off until you Root now again or re-enable Auto-root. Unsaved work will be lost.") },
+                                text = { Text("This restores SELinux enforcing, turns off Auto-root on boot, and reboots the phone. Root is loaded in memory only, so it is gone after the restart (the parked exploit process is cleaned up too) and stays off until you Root now again or re-enable Auto-root. Unsaved work will be lost.") },
                                 confirmButton = {
                                     TextButton(onClick = { showTurnOff = false; onTurnOffRoot() }) { Text("Turn off & reboot") }
                                 },
@@ -403,7 +398,6 @@ fun HomeScreen(
             }
         }
 
-        // Progress: one grouped card, rows divided, current step emphasised.
         if (uiState.rootStep != RootStep.IDLE) {
             item {
                 SectionHeader(title = "Progress")
@@ -481,7 +475,6 @@ fun HomeScreen(
             }
         }
 
-        // Options group
         item {
             SectionHeader(title = "Options")
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -521,7 +514,6 @@ fun HomeScreen(
             }
         }
 
-        // Warning (collapsed by default: tap to expand the safety notes)
         item {
             var warningExpanded by remember { mutableStateOf(false) }
             Surface(
