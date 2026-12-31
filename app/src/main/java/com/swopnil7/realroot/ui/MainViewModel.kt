@@ -58,7 +58,6 @@ data class MainUiState(
     val isUserServiceBound: Boolean = false,
     val binaryDeploymentState: BinaryDeploymentStatus = BinaryDeploymentStatus.NotDeployed,
     val isExecuting: Boolean = false,
-    val isDebugEnabled: Boolean = false,
     val logs: List<String> = emptyList(),
     val kernelRelease: String = "unknown",
     val selectedProfile: String = "auto",
@@ -82,7 +81,6 @@ private data class DeviceInfo(
 )
 
 private data class ExtraUiState(
-    val debug: Boolean,
     val logs: List<String>,
     val info: DeviceInfo,
     val step: RootStep,
@@ -153,9 +151,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
-    private val _isDebugEnabled = MutableStateFlow(false)
-    val isDebugEnabled: StateFlow<Boolean> = _isDebugEnabled.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
@@ -427,8 +422,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isExecuting,
         combine(
             combine(_installedKinds, _failedStep) { kinds, failed -> kinds to failed },
-            combine(isDebugEnabled, logs, _deviceInfo) { debug, logList, info ->
-                ExtraUiState(debug, logList, info, RootStep.IDLE, null, false)
+            combine(logs, _deviceInfo) { logList, info ->
+                ExtraUiState(logList, info, RootStep.IDLE, null, false)
             },
             combine(
                 combine(rootStep, managerInstalled, autoRootEnabled, rooted, managerKind) { step, manager, auto, isRooted, kind ->
@@ -458,7 +453,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isUserServiceBound = boundState,
             binaryDeploymentState = deployState,
             isExecuting = executing,
-            isDebugEnabled = extra.debug,
             logs = extra.logs,
             kernelRelease = extra.info.kernelRelease,
             selectedProfile = extra.info.profile,
@@ -546,11 +540,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun toggleDebugEnabled() {
-        _isDebugEnabled.update { !it }
-        addLog("Debug mode toggled to ${_isDebugEnabled.value}")
     }
 
     fun updateShizukuPermissionState() {
@@ -704,29 +693,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runStartFakeDetached(context: Context = getApplication()) {
         runStartFake(context)
-    }
-
-    fun readDetachedLog() {
-        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
-            addLog("[WARN] Process execution already in progress.")
-            return
-        }
-
-        viewModelScope.launch {
-            _isExecuting.value = true
-            try {
-                ShellExecutionManager.readDetachedLog(getApplication()).collect { logLine ->
-                    addLog(logLine)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "Error reading detached log", e)
-                addLog("[ERROR] Failed to read log: ${e.message}")
-            } finally {
-                _isExecuting.value = false
-            }
-        }
     }
 
     fun runSingleCommand(arg: String, context: Context = getApplication()) {

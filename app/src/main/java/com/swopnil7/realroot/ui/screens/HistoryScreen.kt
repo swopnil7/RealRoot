@@ -8,16 +8,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import com.swopnil7.realroot.ui.HistoryStore
 import com.swopnil7.realroot.ui.components.SectionHeader
 
-// One grouped card for the whole list: 20dp outer corners, rows divided inside.
 private val GroupTopShape = RoundedCornerShape(
     topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp
 )
@@ -52,6 +54,7 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf<List<HistoryStore.Entry>>(emptyList()) }
     var selected by remember { mutableStateOf<HistoryStore.Entry?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { entries = HistoryStore.list(context) }
 
@@ -60,7 +63,25 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { SectionHeader(title = "Run history") }
+        item {
+            SectionHeader(
+                title = "Run history",
+                trailing = {
+                    if (entries.isNotEmpty()) {
+                        IconButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ClearAll,
+                                contentDescription = "Clear run history",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            )
+        }
         if (entries.isEmpty()) {
             item {
                 Text(
@@ -134,6 +155,27 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
             },
             dismissButton = {
                 TextButton(onClick = { selected = null }) { Text("Close") }
+            }
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear run history?") },
+            text = { Text("This deletes all saved run logs from History. Current Log tab output is not affected.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        HistoryStore.clear(context)
+                        entries = emptyList()
+                        selected = null
+                        confirmClear = false
+                    }
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
             }
         )
     }

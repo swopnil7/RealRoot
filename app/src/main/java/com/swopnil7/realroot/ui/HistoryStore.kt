@@ -41,4 +41,12 @@ object HistoryStore {
 
     fun read(entry: Entry): String =
         runCatching { entry.file.readText() }.getOrDefault("")
+
+    fun clear(context: Context): Int {
+        val files = dir(context).listFiles { f -> f.isFile && f.name.endsWith(".log") }
+            ?: return 0
+        var removed = 0
+        files.forEach { if (it.delete()) removed++ }
+        return removed
+    }
 }

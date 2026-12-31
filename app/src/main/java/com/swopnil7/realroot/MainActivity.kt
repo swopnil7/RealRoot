@@ -296,7 +296,6 @@ fun RealRootApp(
         onOneTapRoot = { viewModel.oneTapRoot(context) },
         onSelectManager = { viewModel.setManagerKind(it) },
         onTurnOffRoot = { viewModel.turnOffRoot(context) },
-        onReadDetachedLog = { viewModel.readDetachedLog() },
         onClearLogs = { viewModel.clearLogs() },
         onRunCommand = { arg ->
             viewModel.runSingleCommand(arg, context)
@@ -328,7 +327,6 @@ private fun RealRootScaffold(
     onOneTapRoot: () -> Unit,
     onSelectManager: (com.swopnil7.realroot.shizuku.ManagerKind) -> Unit,
     onTurnOffRoot: () -> Unit,
-    onReadDetachedLog: () -> Unit,
     onClearLogs: () -> Unit,
     onRunCommand: (String) -> Unit,
     themeMode: ThemeMode,
@@ -394,8 +392,6 @@ private fun RealRootScaffold(
                     AppDestination.LOG -> LogScreen(
                         logs = uiState.logs,
                         isExecuting = uiState.isExecuting,
-                        isShizukuReady = isShizukuReady,
-                        onReadDetachedLog = onReadDetachedLog,
                         onClearLogs = onClearLogs
                     )
                     AppDestination.HISTORY -> HistoryScreen()
@@ -543,7 +539,6 @@ private fun RealRootDarkPreview() {
                 onOneTapRoot = {},
                 onSelectManager = {},
                 onTurnOffRoot = {},
-                onReadDetachedLog = {},
                 onClearLogs = {},
                 onRunCommand = {},
                 themeMode = ThemeMode.SYSTEM,

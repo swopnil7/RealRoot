@@ -125,29 +125,6 @@ object ShellExecutionManager {
         all.size to all.subList(from, all.size)
     }
 
-    suspend fun readDetachedLogText(context: Context, logPath: String = currentLogPath): String {
-        return try {
-            val result = withTimeoutOrNull(5_000) {
-                Priv.exec(context, "tail -n 300 $logPath 2>/dev/null")
-            } ?: return ""
-            if (result.contains("EXIT_CODE:-1")) "" else {
-                if (result.contains("EXIT_CODE:")) {
-                    result.substringBeforeLast("EXIT_CODE:").trim()
-                } else {
-                    result.trim()
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    @Volatile
-    var currentLogPath: String = "/data/local/tmp/.rr/fake.log"
-        private set
-
     fun streamCommand(sessionId: String, command: String): Flow<StreamEvent> = channelFlow {
         if (!ensureUserService()) {
             send(StreamEvent.Failed("Shizuku UserService is not bound."))
@@ -293,7 +270,6 @@ object ShellExecutionManager {
             return@channelFlow
         }
         val logPath = launched.getOrThrow()
-        currentLogPath = logPath
         send("[DETACHED LAUNCHED] Exploit running in background ($logPath).")
         delay(500)
         readLogFileInternal(context, logPath, this)
@@ -302,19 +278,7 @@ object ShellExecutionManager {
     fun runStartFakeDetached(context: Context): Flow<String> =
         runStartFake(context, isDetached = true)
 
-    fun readDetachedLog(context: Context, logPath: String = currentLogPath): Flow<String> = channelFlow {
-        val target = if (logPath == "/data/local/tmp/.rr/fake.log" || logPath == "/data/local/tmp/realroot_fake.log") {
-            listDetachedLogPaths(context).firstOrNull() ?: logPath
-        } else {
-            logPath
-        }
-        readLogFileInternal(context, target, this)
-    }.flowOn(Dispatchers.IO)
-
-    /**
-     * Cheap module pre-filter: without a loaded KernelSU module `su`
-     * cannot succeed, so skip the (slow, sometimes hanging) su probe.
-     */
+    /** Skips the slow su probe when no KernelSU module is loaded. */
     suspend fun kernelSuModuleLoaded(context: Context): Boolean {
         if (Priv.pick(context) == null) return false
         return runCatching {
@@ -394,18 +358,11 @@ object ShellExecutionManager {
         val result = withTimeoutOrNull(5_000) {
             Priv.exec(context, "grep -l '^=== start pid=$pid ' /data/local/tmp/.rr/fake*.log /data/local/tmp/realroot_fake*.log 2>/dev/null | head -1")
         } ?: return null
-        return result.lineSequence().map { it.trim() }
-            .firstOrNull { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
-    }
-
-    suspend fun listDetachedLogPaths(context: Context): List<String> {
-        if (Priv.pick(context) == null) return emptyList()
-        val result = withTimeoutOrNull(5_000) {
-            Priv.exec(context, "ls -t /data/local/tmp/.rr/fake*.log /data/local/tmp/realroot_fake*.log 2>/dev/null")
-        } ?: return emptyList()
-        return result.lineSequence().map { it.trim() }
-            .filter { it.startsWith("/data/local/tmp/realroot_fake") && it.endsWith(".log") }
-            .toList()
+        return result.lineSequence().map { it.trim() }.firstOrNull { path ->
+            path.endsWith(".log") &&
+                (path.startsWith("/data/local/tmp/.rr/fake") ||
+                    path.startsWith("/data/local/tmp/realroot_fake"))
+        }
     }
 
     suspend fun detachedExploitPidStillRunning(context: Context, pid: String): Boolean {
