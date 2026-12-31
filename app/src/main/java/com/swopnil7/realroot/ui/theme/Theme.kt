@@ -85,8 +85,6 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = OutlineVariantLight
 )
 
-// Expressive shape scale (same proportions as the design system used in
-// the author's other app): generous rounding everywhere.
 val RealRootShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -127,16 +125,7 @@ fun RealRootTheme(
         }
     }
 
-    // The log console follows the active color scheme (dynamic Material
-    // You when enabled, otherwise the static fallback scheme): panel,
-    // text and muted tones come from the scheme so the container matches
-    // the rest of the app instead of a fixed GitHub-dark/light palette.
-    // Semantic log accents (success/error/warn/…) stay fixed light/dark
-    // values tuned for readability on either surface, like a terminal.
     val terminalPalette = (if (darkTheme) DarkTerminalPalette else LightTerminalPalette).copy(
-        // Same token as every card on Home. surfaceContainerLowest is
-        // near-black in dynamic dark schemes and caused the black-box
-        // mismatch against the tinted surfaces around it.
         bg = colorScheme.surfaceContainerLow,
         text = colorScheme.onSurface,
         muted = colorScheme.onSurfaceVariant

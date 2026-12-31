@@ -6,9 +6,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.swopnil7.realroot.R
 
-// Deliberate family choice (bundled, same approach as the author's
-// BirthMark app): family-only override over the stock M3 type scale : 
-// sizes/tracking come straight from material3 Typography defaults.
 private val GoogleSans = FontFamily(
     Font(R.font.google_sans_regular, FontWeight.Normal),
     Font(R.font.google_sans_medium, FontWeight.Medium),

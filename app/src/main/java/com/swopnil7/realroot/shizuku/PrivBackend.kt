@@ -6,11 +6,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Privileged execution backend. Commands run as the **shell** user
- * (uid 2000) through the Shizuku user service.
- *
- * [exec] returns output in the same shape the existing code expects:
- * command output followed by `EXIT_CODE:<n>`.
+ * Privileged backend running commands as shell (uid 2000) via Shizuku.
+ * [exec] returns output followed by `EXIT_CODE:<n>`.
  */
 interface PrivBackend {
     val label: String
@@ -132,11 +129,7 @@ object Priv {
         }.getOrDefault(false)
     }
 
-    /**
-     * One bounded liveness probe for a whole run. Callers previously
-     * invoked isShellReady repeatedly (selection, deploy, su checks),
-     * each waiting up to ~3 s for an unbound service to time out.
-     */
+    /** One bounded liveness probe for a whole run. */
     suspend fun probeShell(context: Context): Boolean =
         kotlinx.coroutines.withTimeoutOrNull(4_000) { isShellReady(context) } ?: false
 }

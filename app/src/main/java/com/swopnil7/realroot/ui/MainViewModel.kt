@@ -161,8 +161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val uiPrefs
         get() = getApplication<Application>().getSharedPreferences("realroot_ui", Context.MODE_PRIVATE)
 
-    /** Last known values are restored so the cards are populated on the
-     *  first frame; the background refresh corrects them moments later. */
+    /** Last known values, refreshed in the background. */
     private val _deviceInfo = MutableStateFlow(DeviceInfo(
         kernelRelease = uiPrefs.getString("kernel", "unknown") ?: "unknown",
         profile = uiPrefs.getString("profile", "auto") ?: "auto"
@@ -223,12 +222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Manager preference: ${kind.label} (${kind.packageName})")
     }
 
-    /**
-     * Single entry point for every manager-detection result: publishes the
-     * installed set and moves the selection onto an installed manager
-     * (first in priority order: KernelSU, KernelSU-Next, then forks)
-     * whenever the stored preference isn't installed.
-     */
+    /** Updates installed managers and keeps the selection on an installed one. */
     private fun syncInstalledKinds(kinds: Set<ManagerKind>) {
         _installedKinds.value = kinds
         setManagerInstalled(kinds.isNotEmpty())
@@ -237,17 +231,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Manager detection never needs a backend (PackageManager query), so it
-     * works on first launch and after installing a manager while running.
-     */
+    /** Detects installed managers via PackageManager; no backend needed. */
     fun refreshManagers() {
         viewModelScope.launch {
             syncInstalledKinds(ManagerInstaller.installedKinds(getApplication()))
         }
     }
 
-    // ---- Appearance (persisted; applied by MainActivity) ----------------
 
     private val appearancePrefs
         get() = getApplication<Application>().getSharedPreferences("realroot_appearance", Context.MODE_PRIVATE)
@@ -283,7 +273,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appearancePrefs.edit().putFloat("refresh_rate", hz).apply()
     }
 
-    // ---- App updates (GitHub latest-release check) -------------------------
 
     private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
@@ -297,8 +286,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdates(manual: Boolean = true) {
         val current = _updateState.value
         if (current is UpdateCheckState.Checking || current is UpdateCheckState.Downloading) return
-        // Any cached APK is stale once we re-check (installed, dismissed
-        // in a previous process, or superseded) — wipe it up front.
         if (current !is UpdateCheckState.Downloaded) {
             updater.clearCachedUpdate()
             downloadedUpdateFile = null
@@ -529,7 +516,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ShizukuManager.addUserServiceConnectionListener(userServiceConnectionListener)
         updateShizukuPermissionState()
         refreshManagers()
-        // Clear traces from any previous run/process on every launch.
         viewModelScope.launch { ShellExecutionManager.cleanupWorkdir(getApplication()) }
         viewModelScope.launch {
             AntiRootGuard.recoverIfNeeded(getApplication()) { addLog(it) }
@@ -622,9 +608,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Primary status action: request permission when the server runs,
-     *  otherwise open Shizuku so the user can start it (no app can start
-     *  the server itself). */
+    /** Requests permission when Shizuku runs; otherwise opens Shizuku. */
     fun startShizukuOrRequestPermission(context: Context = getApplication()) {
         if (ShizukuManager.isShizukuAvailable()) {
             checkPermissionAndRequest()
@@ -799,7 +783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _rooted.value = false
                 }
             } catch (e: CancellationException) {
-                // The shared run continues in RootRunCoordinator's scope.
+                // The shared run continues in RootRunCoordinator.
                 throw e
             } finally {
                 _isExecuting.value = false

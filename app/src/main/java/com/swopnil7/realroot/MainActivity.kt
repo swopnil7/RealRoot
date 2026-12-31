@@ -167,8 +167,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         mainViewModel.updateShizukuPermissionState()
-        // A manager installed while RealRoot was running must show up
-        // without a process restart.
         mainViewModel.refreshManagers()
     }
 

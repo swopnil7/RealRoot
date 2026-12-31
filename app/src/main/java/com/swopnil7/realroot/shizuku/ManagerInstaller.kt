@@ -4,14 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Root manager the user picked for the one-tap flow.
- *
- * Declaration order is the priority order: it drives the dropdown order
- * and auto-selection: the first *installed* kind in this list wins
- * whenever the stored preference isn't installed (KernelSU first,
- * KernelSU-Next second, then the forks).
- */
+/** Supported root managers in priority order. */
 enum class ManagerKind(val packageName: String, val label: String) {
     STOCK("me.weishu.kernelsu", "KernelSU"),
     NEXT("com.rifsxd.ksunext", "KernelSU-Next"),
@@ -20,13 +13,7 @@ enum class ManagerKind(val packageName: String, val label: String) {
     YUKI("org.rouyashiki.yukisu", "YukiSU")
 }
 
-/**
- * Manager handling is check-only: RealRoot never installs a manager.
- * The user installs KernelSU-Next or KernelSU themselves; RealRoot
- * detects which are present, lets the user choose among the
- * installed ones, and tells the exploit endgame which package to
- * prefer via /data/local/tmp/realroot_preferred_pkg.
- */
+/** Detects installed managers and passes the preferred package to the exploit. */
 object ManagerInstaller {
     const val PACKAGE_NEXT = "com.rifsxd.ksunext"
     const val PACKAGE_BASE = "me.weishu.kernelsu"
@@ -40,14 +27,7 @@ object ManagerInstaller {
         }
     }
 
-    /**
-     * Which supported managers are currently installed.
-     *
-     * Uses the app's own PackageManager first: manager detection must work
-     * even when no privileged backend is up yet. The shell
-     * `pm list packages` query is only a fallback for ROMs that hide
-     * packages from <queries> visibility.
-     */
+    /** Returns installed managers; PackageManager works without a backend, shell is a fallback. */
     suspend fun installedKinds(context: Context): Set<ManagerKind> {
         val local = withContext(Dispatchers.IO) {
             ManagerKind.entries.filter { isInstalled(context, it.packageName) }.toSet()
@@ -69,7 +49,7 @@ object ManagerInstaller {
     suspend fun isAnyManagerInstalled(context: Context): Boolean =
         installedKinds(context).isNotEmpty()
 
-    /** Tells the exploit endgame which manager package to prefer. */
+    /** Passes the preferred manager package to the exploit. */
     suspend fun writePreferredPackage(context: Context, kind: ManagerKind) {
         Priv.writeFile(
             context,

@@ -76,13 +76,7 @@ class UserService : IUserService.Stub() {
             val chmod = ProcessBuilder("/system/bin/sh", "-c", "chmod 755 ${tmpFile.absolutePath}").start()
             if (chmod.waitFor() != 0) return false
 
-            val replaced = if (replaceExisting) {
-                tmpFile.renameTo(file)
-            } else {
-                // Old writeBinaryFile callers expected a direct write. Keep the
-                // same observable result, but do not truncate a running binary.
-                tmpFile.renameTo(file)
-            }
+            val replaced = tmpFile.renameTo(file)
             replaced && file.exists() && file.length() == data.size.toLong()
         } catch (e: Exception) {
             e.printStackTrace()

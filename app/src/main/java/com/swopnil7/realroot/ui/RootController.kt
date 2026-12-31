@@ -98,9 +98,7 @@ object RootController {
                 log("[MANAGER] ${kind.label} is not installed - using ${it.label} instead.")
             }
 
-            // One bounded check is enough here: KernelSU module presence
-            // is the pre-filter inside checkSuWorks, and a second su
-            // attempt only fires when ksud is still initialising.
+            // KernelSU module presence is the pre-filter inside checkSuWorks.
             val alreadyRooted = ShellExecutionManager.checkSuWorks(context) ||
                 (ShellExecutionManager.kernelSuModuleLoaded(context) &&
                     ShellExecutionManager.awaitSuWorks(context, timeoutMs = 3_000, intervalMs = 1_000))
@@ -112,10 +110,7 @@ object RootController {
                 return RootStep.SUCCESS
             }
 
-            // A previous app process may have been restarted while its
-            // shell-owned exploit continued. Do not start a second plant
-            // on top of it. Attach to the newest run log and verify live
-            // su; the parked exploit must not be killed or reaped.
+            // Attach to a still-running exploit instead of starting a second plant.
             val stalePid = ShellExecutionManager.findRunningDetachedExploit(context)
             if (stalePid != null) {
                 val staleOutcome = attachToRunningExploit(context, stalePid, log)
@@ -202,8 +197,7 @@ object RootController {
                 }
             }
         } catch (e: CancellationException) {
-            // Keep the detached child from being orphaned silently: log
-            // the cancellation, but do not pretend the run succeeded.
+            // Log cancellation; the detached exploit may still be running.
             withContext(NonCancellable) {
                 runCatching { log("[ERROR] Root run cancelled by the app; the detached exploit may still be running. Reboot before retrying.") }
             }
@@ -229,7 +223,7 @@ object RootController {
         log("[RUN] A previous RealRoot exploit (pid $pid) is still running. Attaching to its log instead of starting another plant; do not kill it.")
         val newest = ShellExecutionManager.detachedLogPathForPid(context, pid)
         if (newest == null) {
-            log("[ERROR] Could not find the log for running exploit pid $pid. It may have been launched by an older build in a previous boot. Reboot, start Shizuku again, then tap Root now once.")
+            log("[ERROR] Could not find the log for running exploit pid $pid. Reboot, start Shizuku again, then tap Root now once.")
             return VerifyOutcome.Kind.STUCK
         }
         log("[RUN] Attaching to $newest …")
@@ -242,8 +236,7 @@ object RootController {
                 val (total, fresh) = fetched
                 seen = total
                 fresh.forEach { line ->
-                    // Only lines from this pid's run; header lines from
-                    // other pids in a shared log must not drive verify.
+                    // Ignore log lines from other pids in a shared log.
                     val headerMatch = Regex("""^=== start pid=(\d+) """).find(line)
                     if (headerMatch != null && headerMatch.groupValues[1] != pid) {
                         return@forEach

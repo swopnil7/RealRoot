@@ -4,7 +4,7 @@
 
 RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you root until you reboot. Nothing permanent is changed on the phone: reboot (or tap **Turn off root & reboot**) and root is gone.
 
-> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, GT 7 Pro, GT 7T, P3, P3 Pro, P3 Ultra, P4, OPPO K13, OPPO K13 Turbo, OPPO Reno13 and OPPO Reno14. More devices will be added over time.
+> **Derived from upstream TimerRoot by boXken, based on the original CVE-2026-98260 exploit by YuKongA et al.** RealRoot is maintained by [swopnil7](https://github.com/swopnil7) and supports the GT6T, GT6, GT7, GT 7 Pro, GT 7T, Realme 16, Realme 16 Pro, C100x, P3, P3 Pro, P3 Ultra, P4, OPPO K13, OPPO K13 Turbo, OPPO K14 Plus 5G, OPPO Reno13 and OPPO Reno14. More devices will be added over time.
 
 > **Use on a phone you own.** Root is temporary and nothing permanent is flashed. A failed run may reboot the phone once; auto-root won't keep retrying after an unfinished attempt.
 
@@ -25,6 +25,10 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 | OPPO K13 Turbo (CPH2761) | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` |
 | Realme GT 7 Pro (RMX5011) | `6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k` |
 | Realme GT 7T (RMX5085) | `6.6.118-android15-8-g443a198f58bf-ab16467009-4k` |
+| Realme C100x (RMX5266) | `6.18.21-android17-5-o-g0c713bb30395-4k` |
+| Realme 16 (RMX5171) | `6.18.21-android17-5-o-g7ce1be52d785-4k` |
+| Realme 16 Pro (RMX5120) | `6.1.172-android14-11-o-gf87ad508a2ff` |
+| OPPO K14 Plus 5G (CPH3009) | `6.1.172-android14-11-g91529065029f-ab16631367` |
 
 More devices will be added over time. If your exact kernel build is not supported, RealRoot will refuse to run rather than guess.
 
@@ -51,6 +55,7 @@ Then:
 ## Good to know
 
 - Root is **temporary by design**: it lives in RAM only until reboot. Nothing is flashed and the boot image is untouched.
+- **AntiRoot dialog handling** is on by default. On OPlus builds that expose the `anti_root_dialog` service, RealRoot temporarily disables `com.oplus.exsystemservice` during a root run so the kernel `root_check` event cannot trigger the 15-second force-reboot dialog. The package is always re-enabled in a finally block, and the next app start repairs it if a run was interrupted. The toggle and Binary diagnostics live in the Developer options section on the About tab.
 - **Appearance → Refresh rate** locks the app window to 60, 90 or 120 Hz while RealRoot is open (Android 12+). Changes apply immediately; unsupported rates fall back to Auto.
 - If a run reports **“base calibration failed”**, reboot before retrying.
 - Never force-kill the parked exploit process after a failed run; rebooting cleans it up.
@@ -69,10 +74,11 @@ Release builds are on the [Releases page](../../releases) as `RealRoot.apk` (bui
 
 1. RealRoot reads `uname -r` through Shizuku and picks the matching kernel profile.
 2. It deploys the single multi-profile exploit binary (`realroot`, source in `timer.c`) to `/data/local/tmp/realroot` and runs it as the shell user.
-3. The exploit chain plants a fake credential structure so a child process briefly runs as root, flips SELinux to permissive, and late-loads the selected manager's KernelSU module (`ksud late-load`). `su` is verified live afterwards; a log marker alone is never trusted.
-4. Safeguards: unsupported kernels are rejected before anything runs, the exploit is never re-run on a live module, and a per-boot lock refuses a second run in the same boot (warm slab caches make recalibration fail). If the loaded manager differs from the selected one, the log warns.
+3. Before the exploit, RealRoot checks for the OPlus `anti_root_dialog` service. When present and the Developer options toggle is enabled (default on), it disables `com.oplus.exsystemservice` for the run and always re-enables it in a finally block; the next app start also repairs it if an app process was killed mid-run.
+4. The exploit chain plants a fake credential structure so a child process briefly runs as root, flips SELinux to permissive, and late-loads the selected manager's KernelSU module (`ksud late-load`). `su` is verified live afterwards; a log marker alone is never trusted.
+5. Safeguards: unsupported kernels are rejected before anything runs, the exploit is never re-run on a live module, and a per-boot lock refuses a second run in the same boot (warm slab caches make recalibration fail). If the loaded manager differs from the selected one, the log warns.
 
-Both the app and the binary select the profile independently from `uname -r`; the binary's choice is authoritative.
+Both the app and the binary select the profile independently from `uname -r`; the binary's choice is authoritative. Every profile uses the same CVE-2026-98260 POSIX CPU timer use-after-free exploit; the 6.1, 6.6 and 6.18 kernel generations only change the layout, symbol addresses, trace offsets and slab geometry.
 
 ### Diagnostics
 
@@ -93,11 +99,9 @@ A boot receiver starts a foreground watchdog service that waits for Shizuku (up 
 
 ### Adding a device
 
-1. Get the stock `boot.img` (or full OTA) for the exact build: `payload.bin` → `payload_dumper --partitions boot` → `boot.img` → kernel at the boot header page offset (LZ4-legacy on MediaTek builds, uncompressed on Snapdragon builds seen so far).
-2. `tools/derive_profile.py <Image> <cache> <name> <uname -r>`: recovers kallsyms with vmlinux-to-elf, runs capstone assertions (timer site, cred size/offset, task-alloc site, pre-fix `posix_cpu_timers_exit`) and prints a ready `target_profile`.
-3. The script derives the BTF layout, slab sizes, SELinux cred blob offset from the image's LSM metadata, and the vulnerable `begin_new_exec` call ordering. Add the profile to `app/src/main/assets/timer.c` and `g_profiles`, map the label in `BinaryDeployer`, rebuild, and verify on device with target, probe and leak before fake.
+See [PORTING.md](PORTING.md) for the full maintainer workflow covering 6.1, 6.6 and 6.18 kernels: getting the stock kernel image, deriving a profile with `tools/derive_profile.py`, handling shared GKI images, rebuilding the binary and validating target, probe, leak and fake on the device.
 
-If derived addresses match an existing profile field-for-field, only the release string is new: runtime matching keys on `uname -r`.
+If derived addresses match an existing profile field-for-field, only the release string is new: runtime matching keys on `uname -r`. Devices that share a kernel string get a `device_match` pinned profile when the label differs.
 
 ### Building
 
@@ -131,7 +135,8 @@ Release builds use the shared signing key at `keystore/realroot.keystore` so loc
 │       │   └── ui/                # ViewModel + Compose screens/theme
 │       └── aidl/                  # IUserService
 ├── gradle/                        # wrapper + version catalog
-├── tools/                         # profile derivation scripts
+├── tools/                         # profile derivation, OTA lookup and survey kit
+├── PORTING.md                     # adding a new device or kernel build
 └── README.md
 ```
 

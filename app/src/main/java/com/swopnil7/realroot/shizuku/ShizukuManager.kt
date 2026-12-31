@@ -144,8 +144,6 @@ object ShizukuManager {
         }
     }
 
-    // Removed newProcess method as per User Service refactoring
-
     /**
      * Registers a listener for Shizuku permission request results.
      */

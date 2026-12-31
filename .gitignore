@@ -75,3 +75,7 @@ java_pid*.hprof
 Thumbs.db
 desktop.ini
 keystore/realroot.keystore
+
+# Python
+__pycache__/
+*.pyc

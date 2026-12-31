@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.swopnil7.realroot.ui.theme.LocalTerminalPalette
 import java.util.Locale
 
-/** Small scheme-toned status pill with an icon. Colors come from the caller (scheme roles). */
+/** Status pill with optional icon. */
 @Composable
 fun StatusPill(
     label: String,
@@ -55,7 +55,7 @@ fun StatusPill(
     }
 }
 
-/** BirthMark-style section label: uppercase labelMedium, primary, tracked out. */
+/** Uppercase section label. */
 @Composable
 fun SectionHeader(
     title: String,
@@ -79,11 +79,7 @@ fun SectionHeader(
     }
 }
 
-/**
- * Label/value row with a fixed label column; the value takes the
- * remaining width and wraps instead of truncating, so long tokens
- * (kernel releases) stay readable and rows align with each other.
- */
+/** Label/value row; the value wraps to keep long tokens readable. */
 @Composable
 fun KeyValueRow(
     label: String,

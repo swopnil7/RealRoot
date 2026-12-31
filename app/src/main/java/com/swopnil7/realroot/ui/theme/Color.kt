@@ -85,7 +85,7 @@ object RealRootColors {
     val TerminalCyan = Color(0xFF58A6FF)
 }
 
-/** Theme-aware console palette: a light panel in light mode, not a black box. */
+/** Console palette for light and dark themes. */
 data class TerminalPalette(
     val bg: Color,
     val text: Color,

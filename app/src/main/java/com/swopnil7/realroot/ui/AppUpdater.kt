@@ -24,13 +24,7 @@ data class AvailableUpdate(
     val releaseUrl: String,
 )
 
-/**
- * GitHub-release update flow, adapted from BirthMark's AppUpdater:
- * check latest (with notes + APK asset) → download to app-private
- * cacheDir/updates/RealRoot-update.apk → verify package → hand off
- * to the system installer through FileProvider. The cached APK is
- * wiped on every check, so it never lingers after install/dismiss.
- */
+/** Checks GitHub releases, caches the APK, verifies it and opens the system installer. */
 class AppUpdater(private val context: Context) {
 
     suspend fun checkForUpdate(currentVersion: String): AvailableUpdate? =
@@ -78,7 +72,7 @@ class AppUpdater(private val context: Context) {
     private fun updateDir(): File =
         File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
 
-    /** Wipe any cached update APK (called on every check and after install). */
+    /** Wipes cached update APKs. */
     fun clearCachedUpdate() {
         runCatching { File(context.cacheDir, UPDATES_DIR).deleteRecursively() }
         runCatching { File(context.filesDir, UPDATES_DIR).deleteRecursively() }
@@ -156,7 +150,7 @@ class AppUpdater(private val context: Context) {
     fun deleteUpdateFiles(file: File?) {
         runCatching { file?.delete() }
         clearCachedUpdate()
-        // Legacy public copy from older builds; remove if present.
+        // Delete any public Downloads copy.
         runCatching {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             File(downloads, PUBLIC_APK_NAME).delete()
@@ -170,9 +164,7 @@ class AppUpdater(private val context: Context) {
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // Target the system installer directly; a bare ACTION_VIEW
-            // resolves to every APK handler and shows an "Open with"
-            // chooser on ColorOS instead of installing.
+            // Target the system installer directly to avoid an "Open with" chooser.
             val installer = context.packageManager.queryIntentActivities(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
@@ -192,7 +184,6 @@ class AppUpdater(private val context: Context) {
         }
         runCatching { context.startActivity(intent) }
             .onFailure {
-                // Fallback: untargeted view intent.
                 val fallback = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, APK_MIME_TYPE)
                     clipData = ClipData.newRawUri(null, uri)

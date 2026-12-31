@@ -45,8 +45,6 @@ object ShellExecutionManager {
     }
 
     suspend fun ensureBinaryDeployed(context: Context): EnsureBinaryResult = withContext(Dispatchers.IO) {
-        // RootController already probed the shell once this run; do not
-        // probe again here (each probe can cost seconds when unbound).
         if (Priv.pick(context) == null) {
             return@withContext EnsureBinaryResult.Error("Shizuku shell backend is not answering.")
         }
@@ -62,11 +60,7 @@ object ShellExecutionManager {
         }
     }
 
-    /**
-     * Launches the exploit detached without holding the launcher shell open.
-     * Each one-tap run uses its own log, preventing stale markers and giving
-     * verification an unambiguous source.
-     */
+    /** Launches the exploit detached with a per-run log file. */
     suspend fun launchDetachedFake(
         context: Context,
         destPath: String,
@@ -240,11 +234,6 @@ object ShellExecutionManager {
         executeCommand(context, "${selection.destPath} target", logLabel = "TARGET EXEC")
     }.flowOn(Dispatchers.IO)
 
-    /**
-     * Compatibility path for the diagnostics screen. RootController uses
-     * [launchDetachedFake] plus incremental polling instead of this older
-     * blocking launcher.
-     */
     fun runStartFake(
         context: Context,
         isDetached: Boolean,
@@ -332,12 +321,9 @@ object ShellExecutionManager {
 
     /** Wipe the hidden workdir (binary, stage script, logs, prefs). */
     suspend fun cleanupWorkdir(context: Context) {
-        // Never wipe while a previous exploit is still parked in this
-        // boot: its log is the attach target for the next tap, and
-        // deleting it strands the user with a misleading error.
+        // Keep the log while a parked exploit still needs it for attach.
         if (findRunningDetachedExploit(context) != null) return
-        // On cold start the user service may not be bound yet; wait
-        // briefly for it instead of silently leaving traces behind.
+        // Wait briefly for the user service to bind on cold start.
         var attempts = 0
         while (Priv.pick(context) == null && attempts < 10) {
             delay(300)

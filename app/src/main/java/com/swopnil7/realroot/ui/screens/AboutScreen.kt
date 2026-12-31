@@ -65,9 +65,6 @@ import com.swopnil7.realroot.ui.components.KeyValueRow
 import com.swopnil7.realroot.ui.components.SectionHeader
 import com.swopnil7.realroot.ui.theme.ThemeMode
 
-// Concentric grouped-list shapes, matching Home: outer corners 20dp,
-// inner corners 4dp, rows stacked 4dp apart so the group reads as one
-// card. No borders: tonal surfaces only.
 private val GroupTopShape = RoundedCornerShape(
     topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp
 )

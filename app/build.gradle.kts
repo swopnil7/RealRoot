@@ -7,11 +7,7 @@ android {
     namespace = "com.swopnil7.realroot"
     compileSdk = 37
 
-    // One persistent release key so local and CI builds share a
-    // signature (the debug config differs per machine/runner and
-    // breaks in-app updates with a signature mismatch). Passwords
-    // come from env in CI; local defaults match the committed
-    // keystore for this sideload-only app.
+    // Shared release key so local and CI builds update over each other.
     signingConfigs {
         create("release") {
             val envStore = providers.environmentVariable("KEYSTORE_PATH").orNull
