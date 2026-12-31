@@ -753,11 +753,16 @@ private fun DevicesPage(onBack: () -> Unit) {
         "p4-1700" to "6.1.157-android14-11-o-ga11e33d2fead",
         "gt7-a16" to "6.1.157-android14-11-o-g78d995d4a8ab",
         "gt7-1702" to "6.1.172-android14-11-o-gda8dce8b8555",
+        "reno13-cos16" to "6.1.157-android14-11-o-gbf9fbdc161f1",
         "reno13-1701" to "6.1.172-android14-11-o-gf87ad508a2ff",
         "reno14-cos17" to "6.1.157-android14-11-o-gad1c2d96acb2",
         "k13t-1701" to "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k",
         "gt7pro-1701" to "6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k",
-        "gt7t-1701" to "6.6.118-android15-8-g443a198f58bf-ab16467009-4k"
+        "gt7t-1701" to "6.6.118-android15-8-g443a198f58bf-ab16467009-4k",
+        "rmx5171-cos17" to "6.18.21-android17-5-o-g7ce1be52d785-4k",
+        "rmx5266-cos17" to "6.18.21-android17-5-o-g0c713bb30395-4k",
+        "rmx5120-cos17" to "6.1.172-android14-11-o-gf87ad508a2ff",
+        "k14plus-cos17" to "6.1.172-android14-11-g91529065029f-ab16631367"
     )
     SubpageScaffold(title = "Supported devices", onBack = onBack) {
         item {
@@ -795,7 +800,7 @@ private fun DevicesPage(onBack: () -> Unit) {
                     color = CardColor
                 ) {
                     Text(
-                        text = "One multi-profile realroot binary covers every build; .1300 phones (GT6T, GT6, P3 Pro) share the same kernel image. Unrecognized kernels are rejected safely without touching the kernel.",
+                        text = "One multi-profile realroot binary covers every listed 6.1, 6.6 and 6.18 kernel; all profiles use the same CVE-2026-98260 timer exploit. Some builds share one GKI image (for example GT6T/GT6/P3 Pro .1300 and P3 Ultra/Reno13/Realme 16 Pro 6.1.172) and are pinned by model. Unrecognized kernels are rejected safely without touching the kernel.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)

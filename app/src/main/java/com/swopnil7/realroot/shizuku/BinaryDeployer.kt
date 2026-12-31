@@ -7,39 +7,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
-/**
- * Deploys the exploit binary for the running kernel.
- *
- * A single asset is shipped:
- *   realroot -> multi-profile binary covering
- *              GT6T build 1200, Linux 6.1.141-android14-11-o-gf61012bbfa24
- *              GT6T build 1310, Linux 6.1.157-android14-11-o-g00d81d97d759
- *              GT6T build 1320, Linux 6.1.157-android14-11-o-g81a959b30460
- *              GT6 build 1310 (RMX3851), Linux 6.1.157-android14-11-o-gb97151f644be
- *              GT6 Android 17 build 17.0.1.200 (RMX3851), Linux 6.1.157-android14-11-o-gfa18a61ca1b1 (derived, survey cross-checked)
- *              P3 Pro build 1310 (RMX5032), Linux 6.1.157-android14-11-o-ga6a5f9ef684f
- *              P4 build 1300 (RMX5110, Android 16), Linux 6.1.157-android14-11-o-g27a80b5f4580
- *              P4 1700 (RMX5110, Android 17), Linux 6.1.157-android14-11-o-ga11e33d2fead (boot.img-derived)
- *              P3 build 1310 (RMX5070), Linux 6.1.157-android14-11-o-g8efbdb60faf9
- *              P3 1701 (RMX5070, Android 17), Linux 6.1.157-android14-11-o-g459d796344bf (boot.img-derived)
- *              P3 Ultra build 1310 (Android 16), Linux 6.1.157-android14-11-o-gb2e0d6cd47c6
- *              P3 Ultra 1702 (RMX5030, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (boot.img-derived)
- *              GT7 (RMX5061, Android 16), Linux 6.1.157-android14-11-o-g78d995d4a8ab
- *              GT7 1702 (RMX5061, Android 17), Linux 6.1.172-android14-11-o-gda8dce8b8555 (boot.img-derived)
- *              OPPO Reno13 5G (CPH2689, Android 17), Linux 6.1.172-android14-11-o-gf87ad508a2ff (boot.img-derived)
- *              OPPO K13 Turbo (CPH2761, Android 17), Linux 6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k (boot.img-derived)
- *              GT 7 Pro (RMX5011, Android 17), Linux 6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k (boot.img-derived)
- *              GT 7T (RMX5085, Android 17), Linux 6.6.118-android15-8-g443a198f58bf-ab16467009-4k (boot.img-derived)
- *
- * The kernel release is read with `uname -r` through the Shizuku user
- * service. The binary itself also auto-selects its profile from `uname -r`,
- * so the app only needs to know which label to display.
- */
+/** Deploys the multi-profile exploit binary and maps the kernel to a UI label. */
 object BinaryDeployer {
     private const val TAG = "BinaryDeployer"
 
     const val ASSET_FPS_NAME = "realroot"
-    /** Hidden per-run workdir; wiped after each run (see RootController). */
+    /** Per-run workdir, wiped after each run. */
     const val WORKDIR = "/data/local/tmp/.rr"
     const val DEST_FPS_PATH = "/data/local/tmp/.rr/realroot"
 
@@ -57,10 +30,15 @@ object BinaryDeployer {
     private const val KERNEL_P3ULTRA_1702_TAG = "6.1.172-android14-11-o-gf87ad508a2ff"
     private const val KERNEL_P3_1701_TAG = "6.1.157-android14-11-o-g459d796344bf"
     private const val KERNEL_GT7_1702_TAG = "6.1.172-android14-11-o-gda8dce8b8555"
+    private const val KERNEL_RENO13_COS16_TAG = "6.1.157-android14-11-o-gbf9fbdc161f1"
     private const val KERNEL_RENO14_TAG = "6.1.157-android14-11-o-gad1c2d96acb2"
     private const val KERNEL_K13T_1701_TAG = "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
     private const val KERNEL_GT7PRO_1701_TAG = "6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k"
     private const val KERNEL_GT7T_1701_TAG = "6.6.118-android15-8-g443a198f58bf-ab16467009-4k"
+    private const val KERNEL_RMX5120_COS17_TAG = "6.1.172-android14-11-o-gf87ad508a2ff"
+    private const val KERNEL_RMX5171_COS17_TAG = "6.18.21-android17-5-o-g7ce1be52d785-4k"
+    private const val KERNEL_RMX5266_COS17_TAG = "6.18.21-android17-5-o-g0c713bb30395-4k"
+    private const val KERNEL_K14PLUS_COS17_TAG = "6.1.172-android14-11-g91529065029f-ab16631367"
 
     data class KernelSelection(
         val kernelRelease: String,
@@ -132,12 +110,16 @@ object BinaryDeployer {
             return@withContext null
         }
 
-        // The .1300 build (KERNEL_1310_TAG) ships on GT6T, GT6 and P3 Pro
-        // alike; only the label differs, the addresses are the same.
+        // This build is shared by GT6T, GT6 and P3 Pro; only the label differs.
         val isP3Pro = deviceModel()?.startsWith("RE6079") == true
         val isK13 = productModel()?.startsWith("CPH2729") == true
         val isReno13 = productModel()?.startsWith("CPH2689") == true
+        val isRmx5120 = deviceModel()?.startsWith("RMX5120") == true ||
+            productModel()?.startsWith("RMX5120") == true
         val profileLabel = when {
+            release.contains(KERNEL_K14PLUS_COS17_TAG) -> "k14plus-cos17"
+            release.contains(KERNEL_RMX5171_COS17_TAG) -> "rmx5171-cos17"
+            release.contains(KERNEL_RMX5266_COS17_TAG) -> "rmx5266-cos17"
             release.contains(KERNEL_K13T_1701_TAG) -> "k13t-1701"
             release.contains(KERNEL_GT7PRO_1701_TAG) -> "gt7pro-1701"
             release.contains(KERNEL_GT7T_1701_TAG) -> "gt7t-1701"
@@ -150,19 +132,18 @@ object BinaryDeployer {
             release.contains(KERNEL_P3_1310_TAG) -> "p3-1310"
             release.contains(KERNEL_P3ULTRA_TAG) -> "p3ultra-1310"
             release.contains(KERNEL_GT7_A16_TAG) -> "gt7-a16"
+            release.contains(KERNEL_RMX5120_COS17_TAG) && isRmx5120 -> "rmx5120-cos17"
             release.contains(KERNEL_P3ULTRA_1702_TAG) && isReno13 -> "reno13-1701"
             release.contains(KERNEL_P3ULTRA_1702_TAG) -> "p3ultra-1702"
             release.contains(KERNEL_P3_1701_TAG) -> "p3-1701"
             release.contains(KERNEL_GT7_1702_TAG) -> "gt7-1702"
+            release.contains(KERNEL_RENO13_COS16_TAG) -> "reno13-cos16"
             release.contains(KERNEL_RENO14_TAG) -> "reno14-cos17"
             release.contains(KERNEL_1310_TAG) && isP3Pro -> "p3pro-1300"
             release.contains(KERNEL_1320_TAG) -> "gt6t-1320"
             release.contains(KERNEL_1310_TAG) -> "gt6t-1310"
             release.contains(KERNEL_1200_TAG) -> "gt6t-1200"
             else -> {
-                // The binary is multi-profile and prints a clear
-                // "unsupported kernel" message instead of silently doing
-                // the wrong thing.
                 Log.w(TAG, "Unknown kernel '$release'; multi-profile binary will reject it safely")
                 "unknown (realroot multi-profile)"
             }
@@ -224,7 +205,6 @@ object BinaryDeployer {
         }
     }
 
-    /** Backwards-compatible helper used by the Prepare flow. */
     suspend fun deployFpsBinary(context: Context): DeploymentResult =
         when (val result = prepareBinary(context)) {
             is PrepareResult.Success -> DeploymentResult.Success
@@ -234,7 +214,7 @@ object BinaryDeployer {
     suspend fun isBinaryDeployed(context: Context, path: String): Boolean =
         isBinaryDeployed(context, path, null)
 
-    /** Checks existence, executability, and (when supplied) SHA-256. */
+    /** Checks existence, executability and optional SHA-256. */
     suspend fun isBinaryDeployed(
         context: Context,
         path: String,
@@ -265,12 +245,12 @@ object BinaryDeployer {
         return actual == expected.lowercase()
     }
 
-    /** Checks whether the binary selected for this kernel is deployed. */
+    /** Checks whether the selected binary is deployed. */
     suspend fun isSelectedBinaryDeployed(context: Context): Boolean {
         val selection = selectBinaryForDevice(context) ?: return false
         return isBinaryDeployed(context, selection.destPath)
     }
 
-    /** Legacy name kept for callers that only care about the 1200 binary. */
+    /** Checks whether the default-path binary is current. */
     suspend fun isFpsBinaryDeployed(context: Context): Boolean = isBinaryDeployed(context, DEST_FPS_PATH)
 }

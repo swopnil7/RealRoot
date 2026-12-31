@@ -20,7 +20,7 @@ RealRoot uses a kernel timing exploit to load KernelSU in memory and hand you ro
 | Realme P4 (RMX5110) | `6.1.157-android14-11-o-g27a80b5f4580`<br>`6.1.157-android14-11-o-ga11e33d2fead` |
 | Realme GT7 (RMX5061) | `6.1.157-android14-11-o-g78d995d4a8ab`<br>`6.1.172-android14-11-o-gda8dce8b8555` |
 | OPPO K13 (CPH2729) | `6.1.157-android14-11-o-gfa18a61ca1b1` |
-| OPPO Reno13 5G (CPH2689) | `6.1.172-android14-11-o-gf87ad508a2ff` |
+| OPPO Reno13 5G (CPH2689) | `6.1.157-android14-11-o-gbf9fbdc161f1`<br>`6.1.172-android14-11-o-gf87ad508a2ff` |
 | OPPO Reno14 5G (CPH2737) | `6.1.157-android14-11-o-gad1c2d96acb2` |
 | OPPO K13 Turbo (CPH2761) | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` |
 | Realme GT 7 Pro (RMX5011) | `6.6.118-android15-8-gcfe96e1b603c-ab16683816-4k` |
