@@ -103,7 +103,6 @@ class AutostartService : Service() {
             kind = kind,
             auto = true,
             appendLog = { line ->
-                BootLog.append(this, line)
                 updateNotification(line.take(90))
             }
         )
@@ -169,7 +168,6 @@ class AutostartService : Service() {
         private const val NOTIFICATION_ID = 98261
         private const val DONE_NOTIFICATION_ID = 98262
         private const val TIMEOUT_MS = 15 * 60 * 1000L
-        private const val ROOT_WAIT_MS = 3 * 60 * 1000L
 
         fun start(context: Context) {
             val intent = Intent(context, AutostartService::class.java)

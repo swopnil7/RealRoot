@@ -15,9 +15,6 @@ enum class ManagerKind(val packageName: String, val label: String) {
 
 /** Detects installed managers and passes the preferred package to the exploit. */
 object ManagerInstaller {
-    const val PACKAGE_NEXT = "com.rifsxd.ksunext"
-    const val PACKAGE_BASE = "me.weishu.kernelsu"
-
     private suspend fun exec(context: Context, command: String): String {
         val result = Priv.exec(context, command)
         return if (result.contains("EXIT_CODE:")) {
@@ -45,9 +42,6 @@ object ManagerInstaller {
         context.packageManager.getPackageInfo(packageName, 0)
         true
     }.getOrDefault(false)
-
-    suspend fun isAnyManagerInstalled(context: Context): Boolean =
-        installedKinds(context).isNotEmpty()
 
     /** Passes the preferred manager package to the exploit. */
     suspend fun writePreferredPackage(context: Context, kind: ManagerKind) {

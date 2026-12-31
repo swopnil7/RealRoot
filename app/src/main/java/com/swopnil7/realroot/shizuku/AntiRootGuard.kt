@@ -2,7 +2,6 @@ package com.swopnil7.realroot.shizuku
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -11,7 +10,6 @@ import kotlinx.coroutines.sync.withLock
  * and restores it in a finally block and on the next app start.
  */
 object AntiRootGuard {
-    private const val TAG = "AntiRootGuard"
     const val PACKAGE = "com.oplus.exsystemservice"
     private const val PREFS = "realroot_antiroot"
     private const val KEY_ENABLED = "bypass_enabled"
@@ -69,7 +67,6 @@ object AntiRootGuard {
             log("[ANTIROOT] $PACKAGE re-enabled.")
             true
         } else {
-            Log.w(TAG, "Could not re-enable $PACKAGE; will retry on next app start")
             log("[ANTIROOT] WARN: could not re-enable $PACKAGE yet; will retry on next app start.")
             false
         }

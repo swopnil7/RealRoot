@@ -25,15 +25,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.swopnil7.realroot.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import rikka.shizuku.Shizuku
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -524,15 +519,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             if (BootPrefs.isEnabled(app) || BootPrefs.isDisarmed(app)) {
-                BootLog.drain(app).forEach { addLog("[BOOT] $it") }
-                BootPrefs.lastRunLogRunId(app)?.let { runId ->
-                    val lines = BootPrefs.readRunLog(app, runId)
-                    if (lines.isNotEmpty() && _logs.value.isEmpty()) {
-                        _logs.value = lines
-                    }
+                val bootLines = BootLog.drain(app).map { "[BOOT] $it" }
+                val runLines = BootPrefs.lastRunLogRunId(app)
+                    ?.let { BootPrefs.readRunLog(app, it) }
+                    .orEmpty()
+                if (bootLines.isNotEmpty() || runLines.isNotEmpty()) {
+                    _logs.update { current -> bootLines + runLines + current }
                 }
             } else {
                 BootLog.clear(app)
+                BootPrefs.clearRunLogs(app)
             }
         }
     }
@@ -623,69 +619,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         runCatching { context.startActivity(intent) }
             .onFailure { addLog("[ERROR] Could not open Shizuku: ${it.message}") }
-    }
-
-    fun prepareBinaryAndRunTarget(context: Context = getApplication()) {
-        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
-            addLog("[WARN] Process execution already in progress.")
-            return
-        }
-
-        viewModelScope.launch {
-            _isExecuting.value = true
-            _binaryDeploymentState.value = BinaryDeploymentStatus.Deploying
-            addLog("Triggered prepare binary and run target...")
-
-            try {
-                ShellExecutionManager.prepareBinaryAndRunTarget(context).collect { logLine ->
-                    addLog(logLine)
-                }
-                BinaryDeployer.lastSelection?.let {
-                    setDeviceInfo(DeviceInfo(it.kernelRelease, it.profileLabel))
-                }
-                checkBinaryStatus()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "Error running prepare binary and target", e)
-                addLog("[ERROR] Failed prepare and target execution: ${e.message}")
-                _binaryDeploymentState.value = BinaryDeploymentStatus.Error(e.message ?: "Prepare failed")
-            } finally {
-                _isExecuting.value = false
-            }
-        }
-    }
-
-    fun runStartFake(context: Context = getApplication()) {
-        if (_isExecuting.value || RootRunCoordinator.state.value.isActive) {
-            addLog("[WARN] Process execution already in progress.")
-            return
-        }
-
-        viewModelScope.launch {
-            _isExecuting.value = true
-            addLog("Triggered start fake process (live terminal)...")
-
-            try {
-                ShellExecutionManager.runStartFake(context, isDetached = false).collect { logLine ->
-                    addLog(logLine)
-                }
-                BinaryDeployer.lastSelection?.let {
-                    setDeviceInfo(DeviceInfo(it.kernelRelease, it.profileLabel))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "Error running fake process", e)
-                addLog("[ERROR] Failed to run fake process: ${e.message}")
-            } finally {
-                _isExecuting.value = false
-            }
-        }
-    }
-
-    fun runStartFakeDetached(context: Context = getApplication()) {
-        runStartFake(context)
     }
 
     fun runSingleCommand(arg: String, context: Context = getApplication()) {
@@ -850,7 +783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isExecuting.value = true
             try {
                 addLog("[ROOT-OFF] Restoring SELinux enforcing and rebooting: the in-memory root module will be gone after the restart...")
-                // Save history before reboot; clear the per-boot root lock.
+                // Clear the per-boot root lock before rebooting.
                 context.getSharedPreferences("realroot_boot_state", Context.MODE_PRIVATE).edit()
                     .remove("fake_done_boot_id").remove("fake_done_pkg").apply()
                 // Disable Auto-root so the watchdog does not re-root after reboot.
@@ -861,7 +794,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _autoRootEnabled.value = false
                 _autoRootDisarmed.value = false
                 addLog("[ROOT-OFF] Auto-root on boot disabled: root stays off after the restart until you Root now again or re-enable it.")
-                HistoryStore.save(context, "turn off root", _logs.value)
                 val out = runCatching {
                     Priv.exec(
                         context,
@@ -881,11 +813,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         addLog("[ROOT-OFF] Backend stopped while rebooting; root state will be rechecked after the restart.")
                     }
-                    runCatching { HistoryStore.save(context, "turn off root", _logs.value) }
                 }
             } catch (e: Exception) {
                 addLog("[ERROR] Turn off root failed: ${e.message}")
             } finally {
+                runCatching { HistoryStore.save(context, "turn off root", _logs.value) }
                 _isExecuting.value = false
             }
         }

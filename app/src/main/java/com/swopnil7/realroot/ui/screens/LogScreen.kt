@@ -83,7 +83,6 @@ fun LogScreen(
             LogFilter.ALL -> logs
             LogFilter.STDOUT -> logs.filter {
                 it.contains("[STDOUT", ignoreCase = true) ||
-                    it.contains("[BG LOG]", ignoreCase = true) ||
                     it.contains("[PREPARE]", ignoreCase = true)
             }
             LogFilter.ERRORS -> logs.filter {

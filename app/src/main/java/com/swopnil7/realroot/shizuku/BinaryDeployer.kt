@@ -3,7 +3,6 @@ package com.swopnil7.realroot.shizuku
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
@@ -12,8 +11,6 @@ object BinaryDeployer {
     private const val TAG = "BinaryDeployer"
 
     const val ASSET_FPS_NAME = "realroot"
-    /** Per-run workdir, wiped after each run. */
-    const val WORKDIR = "/data/local/tmp/.rr"
     const val DEST_FPS_PATH = "/data/local/tmp/.rr/realroot"
 
     private const val KERNEL_1200_TAG = "6.1.141-android14-11-o-gf61012bbfa24"
@@ -46,11 +43,6 @@ object BinaryDeployer {
         val destPath: String,
         val profileLabel: String,
     )
-
-    sealed class DeploymentResult {
-        object Success : DeploymentResult()
-        data class Error(val message: String, val cause: Throwable? = null) : DeploymentResult()
-    }
 
     sealed class PrepareResult {
         data class Success(val selection: KernelSelection, val deployed: Boolean = true) : PrepareResult()
@@ -205,15 +197,6 @@ object BinaryDeployer {
         }
     }
 
-    suspend fun deployFpsBinary(context: Context): DeploymentResult =
-        when (val result = prepareBinary(context)) {
-            is PrepareResult.Success -> DeploymentResult.Success
-            is PrepareResult.Error -> DeploymentResult.Error(result.message, result.cause)
-        }
-
-    suspend fun isBinaryDeployed(context: Context, path: String): Boolean =
-        isBinaryDeployed(context, path, null)
-
     /** Checks existence, executability and optional SHA-256. */
     suspend fun isBinaryDeployed(
         context: Context,
@@ -244,13 +227,4 @@ object BinaryDeployer {
             .firstOrNull { it.matches(Regex("[0-9a-f]{64}")) }
         return actual == expected.lowercase()
     }
-
-    /** Checks whether the selected binary is deployed. */
-    suspend fun isSelectedBinaryDeployed(context: Context): Boolean {
-        val selection = selectBinaryForDevice(context) ?: return false
-        return isBinaryDeployed(context, selection.destPath)
-    }
-
-    /** Checks whether the default-path binary is current. */
-    suspend fun isFpsBinaryDeployed(context: Context): Boolean = isBinaryDeployed(context, DEST_FPS_PATH)
 }

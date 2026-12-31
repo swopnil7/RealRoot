@@ -6,7 +6,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -59,6 +58,7 @@ object RootRunCoordinator {
                 val info = MutableStateFlow<Pair<String, String>?>(null)
                 val kinds = MutableStateFlow<Set<com.swopnil7.realroot.shizuku.ManagerKind>>(emptySet())
                 val deployed = MutableStateFlow(false)
+                if (auto) BootPrefs.beginRunLog(appContext, newRunId)
                 _state.value = RootRunState(
                     runId = newRunId,
                     source = source,
@@ -68,13 +68,13 @@ object RootRunCoordinator {
                     var result = RootStep.FAILED
                     try {
                         withContext(NonCancellable) {
-                            appendCoordinatorLog(appContext, newRunId, if (auto) "auto-root started" else "one-tap root started")
+                            appendCoordinatorLog(appContext, newRunId, if (auto) "auto-root started" else "one-tap root started", auto)
                             result = RootController.runOneTap(
                                 context = appContext,
                                 kind = kind,
                                 runId = newRunId,
                                 log = { line ->
-                                    appendCoordinatorLog(appContext, newRunId, line)
+                                    appendCoordinatorLog(appContext, newRunId, line, auto)
                                     appendLog(line)
                                 },
                                 onStep = { step ->
@@ -102,7 +102,7 @@ object RootRunCoordinator {
                             BootPrefs.markAutoRootSucceeded(appContext)
                         }
                         withContext(NonCancellable) {
-                            RootRunHistory.save(
+                            HistoryStore.save(
                                 context = appContext,
                                 title = if (auto) "auto-root (boot)" else "one-tap root",
                                 lines = _state.value.lines
@@ -156,15 +156,9 @@ object RootRunCoordinator {
         }
     }
 
-    fun clearLog(runId: String? = null) {
-        if (runId == null || runId == _state.value.runId) {
-            _state.updateLines(emptyList())
-        }
-    }
-
-    internal fun appendCoordinatorLog(context: Context, runId: String, line: String) {
+    private fun appendCoordinatorLog(context: Context, runId: String, line: String, persistRunLog: Boolean) {
         val stamped = RootController.stampedLine(line)
-        BootPrefs.appendRunLog(context, runId, stamped)
+        if (persistRunLog) BootPrefs.appendRunLog(context, runId, stamped)
         _state.updateLines(_state.value.lines + stamped)
     }
 

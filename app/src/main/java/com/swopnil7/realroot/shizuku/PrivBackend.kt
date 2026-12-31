@@ -115,12 +115,6 @@ object Priv {
 
     private const val CHUNK_BYTES = 512 * 1024
 
-    /** True when the Shizuku backend can actually answer a trivial command. */
-    suspend fun anyReady(context: Context): Boolean {
-        if (!ShizukuBackend.ready()) return false
-        return runCatching { exec(context, "true").contains("EXIT_CODE:0") }.getOrDefault(false)
-    }
-
     /** True when the backend answers and the shell reports uid 2000. */
     suspend fun isShellReady(context: Context): Boolean {
         if (!ShizukuBackend.ready()) return false

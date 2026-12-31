@@ -3,7 +3,6 @@ package com.swopnil7.realroot
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,6 +38,9 @@ object BootPrefs {
                 .putBoolean(KEY_RUNNING, false)
                 .remove(KEY_SUSPECT_BOOT_ID)
                 .putInt(KEY_SUSPECT_COUNT, 0)
+                .apply()
+            clearRunLogs(context)
+            return
         }
         edit.apply()
     }
@@ -136,13 +138,21 @@ object BootPrefs {
             .remove(KEY_RUNNING_BOOT_ID)
             .putBoolean(KEY_DISARMED, true)
             .apply()
+        clearRunLogs(context)
+    }
+
+    /** Starts a fresh auto-root run log and drops logs from earlier runs. */
+    fun beginRunLog(context: Context, runId: String) {
+        val dir = File(context.filesDir, "runlogs")
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+        dir.mkdirs()
+        prefs(context).edit().putString(KEY_RUN_LOG_RUN_ID, runId).apply()
     }
 
     fun appendRunLog(context: Context, runId: String, line: String) {
         val dir = File(context.filesDir, "runlogs").apply { mkdirs() }
         val file = File(dir, "$runId.log")
         runCatching { file.appendText("$line\n") }
-        prefs(context).edit().putString(KEY_RUN_LOG_RUN_ID, runId).apply()
     }
 
     fun readRunLog(context: Context, runId: String): List<String> {
@@ -154,16 +164,22 @@ object BootPrefs {
     fun lastRunLogRunId(context: Context): String? =
         prefs(context).getString(KEY_RUN_LOG_RUN_ID, null)
 
+    fun clearRunLogs(context: Context) {
+        val dir = File(context.filesDir, "runlogs")
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+        prefs(context).edit().remove(KEY_RUN_LOG_RUN_ID).apply()
+    }
+
     private const val MAX_SUSPECT_BOOT_COUNT = 3
 }
 
 /** Append-only boot-attempt log (files/bootlog.txt), surfaced in the app log on launch. */
 object BootLog {
-    private fun file(context: Context) = java.io.File(context.filesDir, "bootlog.txt")
+    private fun file(context: Context) = File(context.filesDir, "bootlog.txt")
 
     fun append(context: Context, msg: String) {
         runCatching {
-            val stamp = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val stamp = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
             file(context).appendText("[$stamp] $msg\n")
         }
     }
@@ -192,6 +208,7 @@ class AutoRootBootReceiver : BroadcastReceiver() {
         if (!BootPrefs.isEnabled(context)) {
             BootPrefs.clearRunning(context)
             BootLog.clear(context)
+            BootPrefs.clearRunLogs(context)
             return
         }
 
@@ -200,7 +217,6 @@ class AutoRootBootReceiver : BroadcastReceiver() {
         val disarmedNow = BootPrefs.recordInterruptedPreviousBootIfNeeded(context, bootId)
         if (disarmedNow) {
             BootLog.append(context, "repeated interrupted auto-root boots -> disarmed (boot-loop guard)")
-            Log.w(TAG, "Repeated interrupted auto-root boots; disabled")
             return
         }
         if (BootPrefs.isRunningForBoot(context, bootId)) {
@@ -221,7 +237,6 @@ class AutoRootBootReceiver : BroadcastReceiver() {
             true
         }.onFailure {
             BootLog.append(context, "watchdog service start FAILED: $it")
-            Log.w(TAG, "Could not start watchdog service: $it")
         }.getOrDefault(false)
 
         if (!serviceStarted) {
@@ -235,13 +250,8 @@ class AutoRootBootReceiver : BroadcastReceiver() {
                 .onFailure {
                     BootLog.append(context, "activity launch FAILED: $it (running flag cleared)")
                     BootPrefs.clearRunning(context, bootId)
-                    Log.w(TAG, "Could not start auto root: $it")
                 }
         }
-    }
-
-    private companion object {
-        const val TAG = "RealRootAutoRoot"
     }
 }
 

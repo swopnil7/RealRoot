@@ -4,56 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swopnil7.realroot.ui.theme.LocalTerminalPalette
-import java.util.Locale
-
-/** Status pill with optional icon. */
-@Composable
-fun StatusPill(
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    icon: ImageVector? = null,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.extraSmall,
-        color = containerColor,
-        contentColor = contentColor
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (icon != null) {
-                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(14.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
 
 /** Uppercase section label. */
 @Composable
@@ -117,13 +80,10 @@ fun resolveLogLineColor(logLine: String): Color {
             logLine.contains("[STDERR]", ignoreCase = true) -> palette.red
         logLine.contains("[WARN]", ignoreCase = true) -> palette.yellow
         logLine.contains("[PREPARE]", ignoreCase = true) ||
-            logLine.contains("[DETACHED", ignoreCase = true) ||
             logLine.contains("[PROCESS ENDED]", ignoreCase = true) -> palette.purple
         logLine.contains("[STDOUT", ignoreCase = true) ||
             logLine.contains("GRANTED", ignoreCase = true) ||
             logLine.contains("successful", ignoreCase = true) -> palette.green
-        logLine.contains("[LOG READ]", ignoreCase = true) ||
-            logLine.contains("[BG LOG]", ignoreCase = true) -> palette.cyan
         else -> palette.text
     }
 }
