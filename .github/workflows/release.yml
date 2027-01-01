@@ -49,6 +49,10 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk RealRoot.apk
           ls -lh RealRoot.apk
 
+      - name: Extract release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 tools/release_notes.py "${GITHUB_REF_NAME#v}" > release-notes.md
+
       - name: Upload APK artifact (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -62,13 +66,5 @@ jobs:
         with:
           name: RealRoot ${{ github.ref_name }}
           files: RealRoot.apk
-          generate_release_notes: true
-          body: |
-            Signed release build of RealRoot (built by GitHub Actions).
-
-            - Package: `com.swopnil7.realroot`
-            - Version: `${{ github.ref_name }}`
-            - Min SDK: 29 / Target SDK: 35 (compileSdk 37)
-            - Supported devices: GT6T, GT6, GT7, GT 7 Pro, GT 7T, P3, P3 Pro, P3 Ultra, P4, OPPO K13, OPPO K13 Turbo, OPPO Reno13 and OPPO Reno14 (matched by exact kernel build; see README)
-
-            See the [README](https://github.com/${{ github.repository }}#readme) for setup and usage.
+          generate_release_notes: false
+          body_path: release-notes.md

@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import com.swopnil7.realroot.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import rikka.shizuku.Shizuku
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,8 +107,14 @@ sealed interface UpdateCheckState {
     data class UpToDate(val latest: String) : UpdateCheckState
     data class Available(val update: AvailableUpdateUi) : UpdateCheckState
     data class Downloading(val update: AvailableUpdateUi, val progress: Float?) : UpdateCheckState
-    data class Downloaded(val update: AvailableUpdateUi, val installBlocked: Boolean) : UpdateCheckState
-    data class Failed(val message: String) : UpdateCheckState
+    data class Installing(val update: AvailableUpdateUi) : UpdateCheckState
+    data class Downloaded(
+        val update: AvailableUpdateUi,
+        val installBlocked: Boolean,
+        val reason: String? = null
+    ) : UpdateCheckState
+    data class Installed(val update: AvailableUpdateUi) : UpdateCheckState
+    data class Failed(val message: String, val update: AvailableUpdateUi? = null) : UpdateCheckState
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -276,94 +283,146 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updateDialogVisible: StateFlow<Boolean> = _updateDialogVisible.asStateFlow()
 
     private val updater = AppUpdater(getApplication())
-    private var downloadedUpdateFile: java.io.File? = null
+    private var downloadedUpdateFile: File? = null
+    private var updateJob: Job? = null
 
     fun checkForUpdates(manual: Boolean = true) {
         val current = _updateState.value
-        if (current is UpdateCheckState.Checking || current is UpdateCheckState.Downloading) return
+        if (current is UpdateCheckState.Checking ||
+            current is UpdateCheckState.Downloading ||
+            current is UpdateCheckState.Installing
+        ) return
         if (current !is UpdateCheckState.Downloaded) {
             updater.clearCachedUpdate()
             downloadedUpdateFile = null
         }
-        viewModelScope.launch {
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
             _updateState.value = UpdateCheckState.Checking
-            runCatching { updater.checkForUpdate(currentAppVersion()) }
-                .onSuccess { available ->
-                    if (available != null) {
-                        val ui = AvailableUpdateUi(
-                            versionName = available.versionName,
-                            releaseNotes = available.releaseNotes,
-                            apkUrl = available.apkUrl,
-                            apkSizeBytes = available.apkSizeBytes,
-                            releaseUrl = available.releaseUrl,
-                        )
-                        _updateState.value = UpdateCheckState.Available(ui)
-                        if (manual || !isUpdateDismissed(ui.versionName)) {
-                            _updateDialogVisible.value = true
-                        }
-                    } else {
-                        _updateState.value = UpdateCheckState.UpToDate(currentAppVersion())
+            try {
+                val available = updater.checkForUpdate(currentAppVersion())
+                if (available != null) {
+                    val ui = AvailableUpdateUi(
+                        versionName = available.versionName,
+                        releaseNotes = available.releaseNotes,
+                        apkUrl = available.apkUrl,
+                        apkSizeBytes = available.apkSizeBytes,
+                        releaseUrl = available.releaseUrl,
+                    )
+                    _updateState.value = UpdateCheckState.Available(ui)
+                    if (manual || !isUpdateDismissed(ui.versionName)) {
+                        _updateDialogVisible.value = true
                     }
+                } else {
+                    _updateState.value = UpdateCheckState.UpToDate(currentAppVersion())
                 }
-                .onFailure {
-                    _updateState.value = UpdateCheckState.Failed(it.message ?: "network error")
-                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                _updateState.value = UpdateCheckState.Failed(error.message ?: "network error")
+            }
         }
     }
 
     fun dismissUpdateDialog() {
-        (_updateState.value as? UpdateCheckState.Available)?.update?.let { update ->
+        val current = _updateState.value
+        val update = updateFrom(current) ?: run {
+            _updateDialogVisible.value = false
+            return
+        }
+        _updateDialogVisible.value = false
+        if (current is UpdateCheckState.Available || current is UpdateCheckState.Downloaded) {
             uiPrefs.edit().putString("ignored_update", update.versionName).apply()
         }
-        _updateDialogVisible.value = false
-        if (_updateState.value is UpdateCheckState.Downloaded) {
-            updater.deleteUpdateFiles(downloadedUpdateFile)
-            downloadedUpdateFile = null
-            _updateState.value = UpdateCheckState.Available(
-                (_updateState.value as UpdateCheckState.Downloaded).update
-            )
+        when (current) {
+            is UpdateCheckState.Downloading,
+            is UpdateCheckState.Installing -> return
+            is UpdateCheckState.Downloaded -> {
+                updater.deleteUpdateFiles(downloadedUpdateFile)
+                downloadedUpdateFile = null
+                _updateState.value = UpdateCheckState.Available(update)
+            }
+            is UpdateCheckState.Failed -> {
+                _updateState.value = if (current.update != null) {
+                    UpdateCheckState.Available(current.update)
+                } else {
+                    UpdateCheckState.Idle
+                }
+            }
+            is UpdateCheckState.Installed -> {
+                updater.deleteUpdateFiles(downloadedUpdateFile)
+                downloadedUpdateFile = null
+                _updateState.value = UpdateCheckState.UpToDate(update.versionName)
+            }
+            else -> Unit
         }
-    }
-
-    fun onUpdateInstalled() {
-        updater.deleteUpdateFiles(downloadedUpdateFile)
-        downloadedUpdateFile = null
-        _updateDialogVisible.value = false
     }
 
     fun downloadUpdate() {
-        val update = (listOfNotNull(
-            (_updateState.value as? UpdateCheckState.Available)?.update,
-            (_updateState.value as? UpdateCheckState.Downloading)?.update,
-            (_updateState.value as? UpdateCheckState.Downloaded)?.update,
-        ).firstOrNull()) ?: return
-        if (_updateState.value is UpdateCheckState.Downloading) return
-        viewModelScope.launch {
+        val update = updateFrom(_updateState.value) ?: return
+        if (_updateState.value is UpdateCheckState.Downloading ||
+            _updateState.value is UpdateCheckState.Installing
+        ) return
+        updateJob?.cancel()
+        _updateDialogVisible.value = true
+        updateJob = viewModelScope.launch {
             _updateState.value = UpdateCheckState.Downloading(update, null)
-            runCatching {
+            val file = try {
                 updater.downloadApk(
-                    AvailableUpdate(update.versionName, update.releaseNotes, update.apkUrl, update.apkSizeBytes, update.releaseUrl)
+                    AvailableUpdate(
+                        update.versionName,
+                        update.releaseNotes,
+                        update.apkUrl,
+                        update.apkSizeBytes,
+                        update.releaseUrl
+                    )
                 ) { progress ->
-                    _updateState.value = UpdateCheckState.Downloading(update, progress)
+                    val current = _updateState.value
+                    if (current is UpdateCheckState.Downloading) {
+                        _updateState.value = current.copy(progress = progress)
+                    }
                 }
-            }.onSuccess { file ->
-                downloadedUpdateFile = file
-                val blocked = !updater.canInstallPackages()
-                _updateState.value = UpdateCheckState.Downloaded(update, blocked)
-                _updateDialogVisible.value = true
-                if (!blocked) updater.installApk(file)
-            }.onFailure {
-                _updateState.value = UpdateCheckState.Failed(it.message ?: "download failed")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                _updateState.value = UpdateCheckState.Failed(
+                    error.message ?: "download failed",
+                    update
+                )
+                return@launch
             }
+            downloadedUpdateFile = file
+            _updateState.value = UpdateCheckState.Installing(update)
+            val result = updater.installSilently(file)
+            if (result.isSuccess) {
+                updater.deleteUpdateFiles(file)
+                downloadedUpdateFile = null
+                _updateState.value = UpdateCheckState.Installed(update)
+                _updateDialogVisible.value = true
+                return@launch
+            }
+            val blocked = !updater.canInstallPackages()
+            val reason = result.exceptionOrNull()?.message ?: "silent install failed"
+            _updateState.value = UpdateCheckState.Downloaded(update, blocked, reason)
+            _updateDialogVisible.value = true
+            if (!blocked) updater.installApk(file)
         }
     }
 
+    fun cancelUpdateDownload() {
+        val state = _updateState.value as? UpdateCheckState.Downloading ?: return
+        updateJob?.cancel()
+        updateJob = null
+        updater.deleteUpdateFiles(downloadedUpdateFile)
+        downloadedUpdateFile = null
+        _updateState.value = UpdateCheckState.Available(state.update)
+    }
+
     fun installDownloadedUpdate() {
+        val state = _updateState.value as? UpdateCheckState.Downloaded ?: return
         val file = downloadedUpdateFile ?: return
         if (!updater.canInstallPackages()) {
-            (_updateState.value as? UpdateCheckState.Downloaded)?.let { state ->
-                _updateState.value = UpdateCheckState.Downloaded(state.update, installBlocked = true)
-            }
+            _updateState.value = state.copy(installBlocked = true)
             updater.openUnknownSourcesSettings()
             return
         }
@@ -374,8 +433,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _updateState.value as? UpdateCheckState.Downloaded ?: return
         val blocked = !updater.canInstallPackages()
         if (blocked != state.installBlocked) {
-            _updateState.value = UpdateCheckState.Downloaded(state.update, blocked)
+            _updateState.value = state.copy(installBlocked = blocked)
         }
+    }
+
+    private fun updateFrom(state: UpdateCheckState): AvailableUpdateUi? = when (state) {
+        is UpdateCheckState.Available -> state.update
+        is UpdateCheckState.Downloading -> state.update
+        is UpdateCheckState.Installing -> state.update
+        is UpdateCheckState.Downloaded -> state.update
+        is UpdateCheckState.Installed -> state.update
+        is UpdateCheckState.Failed -> state.update
+        else -> null
     }
 
     private fun isUpdateDismissed(version: String): Boolean =
@@ -511,6 +580,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ShizukuManager.addUserServiceConnectionListener(userServiceConnectionListener)
         updateShizukuPermissionState()
         refreshManagers()
+        updater.clearCachedUpdate()
         viewModelScope.launch { ShellExecutionManager.cleanupWorkdir(getApplication()) }
         viewModelScope.launch {
             AntiRootGuard.recoverIfNeeded(getApplication()) { addLog(it) }

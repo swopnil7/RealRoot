@@ -47,13 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.swopnil7.realroot.ui.theme.ThemeMode
 import com.swopnil7.realroot.ui.UpdateCheckState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import com.swopnil7.realroot.ui.UpdateDialog
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -188,85 +182,15 @@ fun RealRootApp(
     }
 
     if (updateDialogVisible) {
-        val available = (updateState as? UpdateCheckState.Available)?.update
-        val downloading = (updateState as? UpdateCheckState.Downloading)
-        val downloaded = (updateState as? UpdateCheckState.Downloaded)
-        if (downloaded != null) {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissUpdateDialog() },
-                title = { Text("Update downloaded") },
-                text = {
-                    Text(
-                        if (downloaded.installBlocked) {
-                            "Tap Install, then allow installs for RealRoot in system settings."
-                        } else {
-                            "Tap Install to update."
-                        }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.installDownloadedUpdate() }) { Text("Install") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Later") }
-                }
-            )
-        } else if (downloading != null) {
-            val pct = downloading.progress?.let { (it * 100).toInt() }
-            val sizeText = downloading.update.apkSizeBytes.takeIf { it > 0 }?.let {
-                " · %.1f MB".format(it / 1_048_576.0)
-            } ?: ""
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Downloading v${downloading.update.versionName}") },
-                text = {
-                    Column {
-                        Text(
-                            if (pct != null) "Downloading… $pct%$sizeText" else "Downloading…$sizeText"
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        if (downloading.progress != null) {
-                            LinearProgressIndicator(
-                                progress = { downloading.progress },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Later") }
-                }
-            )
-        } else if (available != null) {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissUpdateDialog() },
-                title = { Text("Update available: v${available.versionName}") },
-                text = {
-                    Column(
-                        modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            available.releaseNotes.lineSequence().take(12).joinToString("\n")
-                                .ifBlank { "A newer RealRoot release is ready." }
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.downloadUpdate() }) { Text("Download") }
-                },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = { runCatching { uriHandler.openUri(available.releaseUrl) } }) {
-                            Text("Release page")
-                        }
-                        TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Later") }
-                    }
-                }
-            )
-        }
+        UpdateDialog(
+            state = updateState,
+            onDismiss = { viewModel.dismissUpdateDialog() },
+            onDownload = { viewModel.downloadUpdate() },
+            onCancelDownload = { viewModel.cancelUpdateDownload() },
+            onInstall = { viewModel.installDownloadedUpdate() },
+            onRetry = { viewModel.downloadUpdate() },
+            onDone = { viewModel.dismissUpdateDialog() }
+        )
     }
     var currentTab by rememberSaveable { mutableStateOf(AppDestination.HOME) }
 

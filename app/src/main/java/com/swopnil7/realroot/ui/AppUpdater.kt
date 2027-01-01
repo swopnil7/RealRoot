@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.swopnil7.realroot.shizuku.Priv
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -23,7 +25,7 @@ data class AvailableUpdate(
     val releaseUrl: String,
 )
 
-/** Checks GitHub releases, caches the APK, verifies it and opens the system installer. */
+/** Checks GitHub releases, caches the APK, verifies it and installs it through Shizuku or the system installer. */
 class AppUpdater(private val context: Context) {
 
     suspend fun checkForUpdate(currentVersion: String): AvailableUpdate? =
@@ -128,6 +130,47 @@ class AppUpdater(private val context: Context) {
         }
     }
 
+    suspend fun installSilently(file: File): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!Priv.isShellReady(context)) {
+            return@withContext Result.failure(IOException("Shizuku shell is not ready"))
+        }
+        val remote = REMOTE_APK_PATH
+        try {
+            runCatching { Priv.exec(context, "rm -f $remote $remote.part*") }
+            val data = file.readBytes()
+            if (!Priv.replaceFile(context, data, remote)) {
+                throw IOException("could not stage the update")
+            }
+            val output = Priv.exec(
+                context,
+                "pm install -r $remote; rc=\$?; rm -f $remote; exit \$rc"
+            )
+            val exitCode = output.lineSequence()
+                .firstOrNull { it.startsWith("EXIT_CODE:") }
+                ?.removePrefix("EXIT_CODE:")
+                ?.trim()
+                ?.toIntOrNull()
+            val failed = !output.contains("Success", ignoreCase = true) ||
+                (exitCode != null && exitCode != 0)
+            if (failed) {
+                val detail = output.lineSequence()
+                    .filterNot { it.startsWith("EXIT_CODE:") || it.isBlank() }
+                    .lastOrNull()
+                    ?.trim()
+                    ?.take(160)
+                    .orEmpty()
+                throw IOException(detail.ifBlank { "pm install failed" })
+            }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            runCatching { Priv.exec(context, "rm -f $remote $remote.part*") }
+            throw error
+        } catch (error: Throwable) {
+            runCatching { Priv.exec(context, "rm -f $remote $remote.part*") }
+            Result.failure(error)
+        }
+    }
+
     fun canInstallPackages(): Boolean =
         context.packageManager.canRequestPackageInstalls()
 
@@ -215,6 +258,7 @@ class AppUpdater(private val context: Context) {
         const val LATEST_PAGE = "https://github.com/swopnil7/RealRoot/releases/latest"
         const val UPDATES_DIR = "updates"
         const val PUBLIC_APK_NAME = "RealRoot-update.apk"
+        const val REMOTE_APK_PATH = "/data/local/tmp/.realroot-update.apk"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         const val MAX_NOTES = 1600
     }
